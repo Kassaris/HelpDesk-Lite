@@ -65,26 +65,3 @@ def build_graph():
     graph.add_edge("chatbot", END)
 
     return graph.compile(checkpointer=InMemorySaver())
-
-
-
-
-if __name__ == "__main__":
-    graph = build_graph()
-
-    config = {
-        "configurable": {
-            "thread_id": "user_1"
-        }
-    }
-
-    result = graph.invoke(
-        {
-            "messages": [
-                HumanMessage(content="I cannot connect to the VPN.")
-            ]
-        },
-        config=config
-    )
-
-    print(result["messages"][-1].content)
