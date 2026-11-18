@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "Kassaris", email = "nickos.kassaris@gmail.com" }
 ]
-requires-python = ">=3.13"
+requires-python = "==3.12.*"
 dependencies = [
     "langchain>=1.5.0",
     "langchain-core>=1.8.1",
