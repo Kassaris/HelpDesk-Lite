@@ -16,4 +16,4 @@ ENV PATH="/code/.venv/bin:$PATH"
 
 EXPOSE 8000
 
-CMD ["chainlit", "run", "src/helpdesk_lite/main.py", "-h", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["chainlit", "run", "src/helpdesk_lite/ui/chainlit_app.py", "-h", "--host", "0.0.0.0", "--port", "8000"]
