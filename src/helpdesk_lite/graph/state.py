@@ -45,6 +45,16 @@ class RequestFields(BaseModel):
     office: Optional[str] = Field(
         None, description="Office or location. Null if not stated."
     )
+    # request_type lets the rules tell a "how do I ...?" question (answer from
+    # policy only, action A) apart from something that is actually broken.
+    # Literal[...] means the model may ONLY answer one of these two exact strings,
+    # and Optional[...] = None means "unknown" is also allowed.
+    request_type: Optional[Literal["how_to", "problem"]] = Field(
+        None,
+        # The model reads this description as its instruction for the field.
+        description="how_to: a question about how to do something; access_problem: cannot log in, locked out, "
+        "password, VPN connection; incident: something is broken or erroring; other.",
+    )
 
 
 # --------------------------------------------------------------------------- 2. the five actions
@@ -73,6 +83,10 @@ class HelpdeskState(TypedDict, total=False):
     messages: Annotated[list, add_messages]  # the conversation (new messages are appended)
     fields: dict                             # RequestFields stored as a dict
     missing: list[str]                       # facts we still need to ask the user for
+    # How many times we already asked the user a clarifying question.
+    # Without this counter, a user who never answers would trap the graph in an
+    # endless "please tell me your device" loop. Later we cap it at 2.
+    clarify_rounds: int
     employee: Optional[dict]                 # directory record looked up in Neo4j
     services: dict                           # dependencies and open outages from Neo4j
     policies: list[dict]                     # policy citations found in pgvector
