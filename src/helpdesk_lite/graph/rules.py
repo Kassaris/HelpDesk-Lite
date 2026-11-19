@@ -1,11 +1,4 @@
-"""Pure decision rules: no LLM, no database, no side effects.
-
-The graph nodes gather the facts; this file only decides what to do with them.
-Because these are plain functions, they are easy to unit-test.
-"""
 from typing import Optional 
-
-# --- which facts we must know before we can act (brief step 02) ---------------
 
 # For a real problem ("my VPN is broken") we need all five facts.
 # The demo message never says device or office, so the assistant must ASK.
@@ -17,8 +10,6 @@ ESSENTIAL_FIELDS_HOWTO = ["application", "symptom"]
 
 
 # --- words that mean "this is an account / credential problem" ----------------
-
-# A tuple (round brackets) because this list never changes while the app runs.
 # Rule 5 looks for these words in the symptom text.
 CREDENTIAL_KEYWORDS = (
     "password", "login", "log in", "sign in", "locked", "credential",
@@ -123,7 +114,7 @@ def choose_action(
     # a record that exists but has no team.
     if not employee or not employee.get("team"):
         return "E", "The employee or their team is not in the directory, so an engineer must verify them."
-    
+
     # Rule 5: the symptom looks like a credential problem -> reset credentials (C).
     # We only get here when NO outage explains the problem (rule 3 came first).
     # Build one lower-case string from the symptom and application so the

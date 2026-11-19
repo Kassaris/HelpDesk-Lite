@@ -1,13 +1,11 @@
-"""Model interface (LangChain Core). One model for the whole graph."""
+import os                     
+from functools import lru_cache  
 
-import os                       # reads settings from environment variables
-from functools import lru_cache  # remembers the result so the model is built only once
-
-from dotenv import load_dotenv   # copies .env lines into environment variables
+from dotenv import load_dotenv 
 from langchain.chat_models import init_chat_model
 from pydantic import BaseModel
 
-load_dotenv()  # load .env once, when this file is first imported
+load_dotenv()  
 
 
 MODEL = os.getenv("MODEL") #or f"azure_openai:{os.getenv('AZURE_OPENAI_DEPLOYMENT_NAME', 'gpt-4.1-mini')}"
