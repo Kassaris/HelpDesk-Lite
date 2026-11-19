@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 # --------------------------------------------------------------------------- 1. extracted fields
 class RequestFields(BaseModel):
-    """Structured fields extracted from an IT support request (brief step 01)."""
+    """Structured fields extracted from an IT support request"""
 
     # Every field is Optional with default None: the request may not mention it
     # (e.g. the demo message never says which device or office). A None value
@@ -49,9 +49,8 @@ class RequestFields(BaseModel):
     # policy only, action A) apart from something that is actually broken.
     # Literal[...] means the model may ONLY answer one of these two exact strings,
     # and Optional[...] = None means "unknown" is also allowed.
-    request_type: Optional[Literal["how_to", "problem"]] = Field(
+    request_type: Optional[Literal["how_to", "access_problem", "incident", "other"]] = Field(
         None,
-        # The model reads this description as its instruction for the field.
         description="how_to: a question about how to do something; access_problem: cannot log in, locked out, "
         "password, VPN connection; incident: something is broken or erroring; other.",
     )
@@ -73,12 +72,12 @@ ACTION_LABELS: dict[str, str] = {
 
 # --------------------------------------------------------------------------- 3. graph state
 class HelpdeskState(TypedDict, total=False):
-    """The state passed between graph nodes.
+    # """The state passed between graph nodes.
 
-    total=False means a node may return only the keys it changes; LangGraph
-    merges that partial update into the state. Values are plain dicts/lists
-    (not Pydantic objects) so the Postgres checkpointer can always save them.
-    """
+    # total=False means a node may return only the keys it changes; LangGraph
+    # merges that partial update into the state. Values are plain dicts/lists
+    # (not Pydantic objects) so the Postgres checkpointer can always save them.
+    # """
 
     messages: Annotated[list, add_messages]  # the conversation (new messages are appended)
     fields: dict                             # RequestFields stored as a dict
