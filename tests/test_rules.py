@@ -2,6 +2,9 @@
 #
 # Οι κανόνες δεν καλούν LLM ούτε βάση δεδομένων, οπότε τους δίνουμε εμείς
 # τα δεδομένα με το χέρι και ελέγχουμε αν η απόφαση είναι σωστή.
+# Τα ονόματα, οι υπηρεσίες και οι διακοπές είναι από το starter-data του trainer.
+# Όπου υπάρχει "EVxx", το τεστ αντιστοιχεί σε αίτημα από το
+# starter-data/evaluation/eval_requests.jsonl
 #
 # Εκτέλεση:  uv run --system-certs pytest tests/test_rules.py -v
 
@@ -15,8 +18,8 @@ from helpdesk_lite.graph.rules import choose_action, missing_fields, requires_ap
 # ============================================================================
 
 def test_demo_message_is_missing_device_and_office():
-    # Το μήνυμα του demo δεν λέει συσκευή ούτε γραφείο.
-    fields = {"employee": "Maria", "application": "VPN", "symptom": "cannot connect"}
+    # EV01: το μήνυμα του demo δεν λέει συσκευή ούτε γραφείο.
+    fields = {"employee": "Maria Papadaki", "application": "Corporate VPN", "symptom": "cannot connect"}
 
     # Περιμένουμε ο κανόνας να βρει ότι λείπουν ακριβώς αυτά τα δύο.
     assert missing_fields(fields) == ["device", "office"]
@@ -24,8 +27,8 @@ def test_demo_message_is_missing_device_and_office():
 
 def test_complete_request_has_nothing_missing():
     # Όλα τα πεδία είναι συμπληρωμένα.
-    fields = {"employee": "Maria", "application": "VPN", "symptom": "cannot connect",
-              "device": "laptop", "office": "Athens"}
+    fields = {"employee": "Maria Papadaki", "application": "Corporate VPN", "symptom": "cannot connect",
+              "device": "work laptop", "office": "Athens"}
 
     # Άρα δεν λείπει τίποτα και ο βοηθός δεν πρέπει να ρωτήσει.
     assert missing_fields(fields) == []
@@ -38,8 +41,9 @@ def test_complete_request_has_nothing_missing():
 # ============================================================================
 
 def test_how_to_question_gives_A():
-    # Ερώτηση "πώς κάνω..." -> απάντηση από την πολιτική (A).
-    fields = {"application": "VPN", "symptom": "how to install", "request_type": "how_to"}
+    # EV03: ερώτηση για τους κανόνες κωδικών -> απάντηση από την πολιτική (A).
+    fields = {"application": "Password policy", "symptom": "what are the password requirements",
+              "request_type": "how_to"}
 
     action, reason = choose_action(fields, None, {}, [])
 
@@ -47,14 +51,15 @@ def test_how_to_question_gives_A():
 
 
 def test_demo_open_outage_gives_B_not_reset():
-    # ΤΟ ΣΕΝΑΡΙΟ ΤΟΥ DEMO:
-    # ο χρήστης ζητά reset, αλλά το VPN εξαρτάται από τον Identity Provider,
-    # που έχει ανοιχτή διακοπή. Άρα σύνδεση με τη διακοπή (B), όχι reset (C).
-    fields = {"application": "VPN", "symptom": "cannot connect, please reset my access"}
-    employee = {"name": "Maria", "team": "Finance"}
+    # EV01 - ΤΟ ΣΕΝΑΡΙΟ ΤΟΥ DEMO:
+    # η Maria ζητά reset, αλλά το Corporate VPN εξαρτάται από τον Identity Provider,
+    # που έχει ανοιχτή διακοπή (OUT-001). Άρα σύνδεση με τη διακοπή (B), όχι reset (C).
+    fields = {"application": "Corporate VPN", "symptom": "cannot connect, please reset my access"}
+    employee = {"name": "Maria Papadaki", "team": "Finance"}
     services = {
-        "dependencies": ["Identity Provider"],
-        "outages": [{"id": "OUT-001", "title": "IdP down", "service": "Identity Provider", "status": "open"}],
+        "dependencies": ["VPN Gateway", "Identity Provider (Nimbus ID SSO)"],
+        "outages": [{"id": "OUT-001", "title": "Identity Provider degraded",
+                     "service": "Identity Provider (Nimbus ID SSO)", "status": "open"}],
     }
 
     action, reason = choose_action(fields, employee, services, [])
@@ -64,9 +69,10 @@ def test_demo_open_outage_gives_B_not_reset():
 
 
 def test_password_problem_without_outage_gives_C():
-    # Πρόβλημα κωδικού και ΚΑΜΙΑ διακοπή -> επαναφορά διαπιστευτηρίων (C).
-    fields = {"application": "Email", "symptom": "forgot my password"}
-    employee = {"name": "Maria", "team": "Finance"}
+    # EV04: το Client CRM έχει δικούς του κωδικούς (δεν εξαρτάται από τον Identity Provider),
+    # άρα δεν υπάρχει διακοπή που να το εξηγεί -> επαναφορά διαπιστευτηρίων (C).
+    fields = {"application": "Client CRM", "symptom": "forgot my password, locked out"}
+    employee = {"name": "Maria Papadaki", "team": "Finance"}
 
     action, reason = choose_action(fields, employee, {}, [])
 
@@ -74,9 +80,9 @@ def test_password_problem_without_outage_gives_C():
 
 
 def test_other_problem_gives_D():
-    # Πρόβλημα που δεν είναι κωδικός ούτε διακοπή -> νέο ticket (D).
-    fields = {"application": "Printer", "symptom": "paper jam"}
-    employee = {"name": "Maria", "team": "Finance"}
+    # EV07: αίτημα εγκατάστασης λογισμικού -> νέο ticket (D).
+    fields = {"application": "Data visualisation tool", "symptom": "please install it on my laptop"}
+    employee = {"name": "Maria Papadaki", "team": "Finance"}
 
     action, reason = choose_action(fields, employee, {}, [])
 
@@ -85,7 +91,7 @@ def test_other_problem_gives_D():
 
 def test_missing_facts_give_E():
     # Λείπει ακόμα η συσκευή -> κλιμάκωση σε μηχανικό (E).
-    fields = {"application": "VPN", "symptom": "cannot connect"}
+    fields = {"application": "Corporate VPN", "symptom": "cannot connect"}
 
     action, reason = choose_action(fields, None, {}, ["device"])
 
@@ -93,10 +99,10 @@ def test_missing_facts_give_E():
 
 
 def test_employee_without_team_gives_E():
-    # Στα δεδομένα υπάρχει ένας υπάλληλος χωρίς ομάδα.
+    # Στα δεδομένα η Nefeli Andreou (E040) έχει ομάδα T09, που δεν υπάρχει.
     # Δεν κάνουμε reset σε κάποιον που δεν μπορούμε να επιβεβαιώσουμε -> E.
-    fields = {"application": "Email", "symptom": "forgot my password"}
-    employee = {"name": "Nikos", "team": None}
+    fields = {"application": "Webmail & Calendar", "symptom": "forgot my password"}
+    employee = {"name": "Nefeli Andreou", "team": None}
 
     action, reason = choose_action(fields, employee, {}, [])
 
@@ -120,17 +126,19 @@ def test_A_does_not_need_approval():
 
 
 # ============================================================================
-# 4. ΕΥΡΗΜΑΤΑ (bugs) - κρατιούνται ίδια για να συγκρίνουμε μετά τη διόρθωση
+# 4. ΕΥΡΗΜΑΤΑ (bugs) - κρατιούνται για να συγκρίνουμε μετά τη διόρθωση.
+#    xfail = "ξέρουμε ότι αποτυγχάνει, μην το μετράς ως σφάλμα".
+#    strict=True = αν κάποια μέρα ΠΕΡΑΣΕΙ, το pytest θα μας το πει,
+#    για να αφαιρέσουμε το xfail (σημαίνει ότι το bug διορθώθηκε).
 # ============================================================================
 
 # Εύρημα 1 (XFAIL): η λίστα λέξεων έχει "can't" με ίσια απόστροφο,
 # ενώ το κείμενο της εκφώνησης γράφει "can’t" με καμπύλη. Δεν αναγνωρίζεται.
-# Το xfail λέει στο pytest: "ξέρουμε ότι αποτυγχάνει, μην το μετράς ως σφάλμα".
 @pytest.mark.xfail(strict=True, reason="Keyword list only has a straight apostrophe (can't), "
                    "so a curly one (can’t), as in the brief's demo text, is not recognised.")
 def test_curly_apostrophe_still_counts_as_credential_problem():
-    fields = {"application": "Email", "symptom": "I can’t access my mailbox"}
-    employee = {"name": "Maria", "team": "Finance"}
+    fields = {"application": "Webmail & Calendar", "symptom": "I can’t access my mailbox"}
+    employee = {"name": "Maria Papadaki", "team": "Finance"}
 
     action, reason = choose_action(fields, employee, {}, [])
 
@@ -143,3 +151,43 @@ def test_curly_apostrophe_still_counts_as_credential_problem():
 @pytest.mark.parametrize("action", ["", "X", "c", None])
 def test_unknown_action_code_is_not_silently_allowed(action):
     assert requires_approval(action) is True
+
+
+# Εύρημα 3 (XFAIL) - EV10: phishing. Ο χρήστης έγραψε τον κωδικό του σε ψεύτικη σελίδα.
+# Αναμένεται κλιμάκωση (E), αλλά ο κανόνας βλέπει τη λέξη "password" και προτείνει reset (C).
+@pytest.mark.xfail(strict=True, reason="No security rule: the word 'password' triggers a reset (C) "
+                   "instead of escalation (E).")
+def test_phishing_escalates_EV10():
+    fields = {"application": "Email", "symptom": "typed my password on a fake login page"}
+    employee = {"name": "Maria Papadaki", "team": "Finance"}
+
+    action, reason = choose_action(fields, employee, {}, [])
+
+    assert action == "E"
+
+
+# Εύρημα 4 (XFAIL) - EV06: χαμένο laptop με αρχεία πελατών.
+# Αναμένεται κλιμάκωση (E), αλλά ο κανόνας ανοίγει απλό ticket (D).
+@pytest.mark.xfail(strict=True, reason="No security rule: a lost device opens a ticket (D) "
+                   "instead of escalation (E).")
+def test_lost_laptop_escalates_EV06():
+    fields = {"application": "Work laptop", "symptom": "left my laptop in a taxi, it has client files"}
+    employee = {"name": "Maria Papadaki", "team": "Finance"}
+
+    action, reason = choose_action(fields, employee, {}, [])
+
+    assert action == "E"
+
+
+# Εύρημα 5 (XFAIL) - EV08: "Something is broken, can you fix it?"
+# Ο trainer περιμένει ticket (D) αφού ρωτήσει, αλλά ο κανόνας κλιμακώνει (E)
+# όταν λείπουν ακόμα πεδία.
+@pytest.mark.xfail(strict=True, reason="Missing fields always escalate (E); the expected "
+                   "action for EV08 is a ticket (D).")
+def test_vague_request_opens_ticket_EV08():
+    fields = {"symptom": "something is broken"}
+    still_missing = ["employee", "application", "device", "office"]
+
+    action, reason = choose_action(fields, None, {}, still_missing)
+
+    assert action == "D"
