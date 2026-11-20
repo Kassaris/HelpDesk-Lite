@@ -22,7 +22,7 @@ from langchain_postgres import PGVector
 
 # Locate the Markdown policy files relative to this script, regardless of the working directory.
 POLICIES_DIR = (
-    Path(__file__).resolve().parent.parent
+    Path(__file__).resolve().parents[3]
     / "starter-data"
     / "policies"
 )
