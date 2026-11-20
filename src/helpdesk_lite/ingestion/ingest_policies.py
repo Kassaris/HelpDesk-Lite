@@ -1,9 +1,14 @@
 from pathlib import Path
 import yaml
 import re
+from urllib.parse import quote
 
+import os
+from dotenv import load_dotenv
+from langchain_openai import AzureOpenAIEmbeddings
 from langchain_community.document_loaders import TextLoader
 from langchain_core.documents import Document
+from langchain_postgres import PGVector
 
 
 POLICIES_DIR = (
@@ -97,31 +102,80 @@ def split_policies(documents: list[Document]) -> list[Document]:
     return chunks
 
 
+def get_embeddings() -> AzureOpenAIEmbeddings:
+    load_dotenv()
 
-if __name__ == "__main__":
+    embeddings = AzureOpenAIEmbeddings(
+        azure_endpoint=os.environ["AZURE_EMBEDDING_ENDPOINT"],
+        api_key=os.environ["AZURE_EMBEDDING_API_KEY"],
+        api_version=os.environ["OPENAI_API_VERSION"],
+        azure_deployment=os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"],
+    )
+
+    return embeddings
+
+
+def get_vector_store(embeddings: AzureOpenAIEmbeddings) -> PGVector:
+    load_dotenv()
+
+    user = os.environ["POSTGRES_USER"]
+    password = quote(os.environ["POSTGRES_PASSWORD"], safe="")
+    host = os.getenv("POSTGRES_HOST", "localhost")
+    port = os.environ["POSTGRES_PORT"]
+    database = os.environ["POSTGRES_DB"]
+
+    connection = (
+        f"postgresql+psycopg://{user}:{password}"
+        f"@{host}:{port}/{database}"
+    )
+
+    vector_store = PGVector(
+        embeddings=embeddings,
+        collection_name="helpdesk_policies",
+        connection=connection,
+        use_jsonb=True,
+    )
+
+    return vector_store
+
+
+def get_chunk_id(chunk: Document) -> str:
+    metadata = chunk.metadata
+
+    prefix = f"{metadata['doc_id']}:v{metadata['version']}"
+
+    if metadata["section"] == "introduction":
+        return f"{prefix}:introduction"
+
+    return f"{prefix}:{metadata['rule_id']}"
+
+
+def ingest_policies() -> None:
     documents = load_policies()
     chunks = split_policies(documents)
 
-    print(f"Loaded {len(documents)} policies")
-    print(f"Created {len(chunks)} chunks")
+    ids = [get_chunk_id(chunk) for chunk in chunks]
 
-    # print("\nFirst chunk:")
-    # print(chunks[458].page_content)
-    # print(chunks[458].metadata)
+    if len(ids) != len(set(ids)):
+        raise ValueError("Duplicate chunk IDs detected")
 
-    # print("\nPOL-002 v2.0 rule R09:")
-    # for chunk in chunks:
-    #     if chunk.metadata["rule_id"] == "POL-002-v2.0-R09":
-    #         print(chunk.page_content)
-    #         print(chunk.metadata)
-    #         break
+    embeddings = get_embeddings()
+    vector_store = get_vector_store(embeddings)
 
-    print(
-        "Introduction chunks:",
-        sum(1 for c in chunks if c.metadata["section"] == "introduction")
-    )
+    batch_size = 50
 
-    print(
-        "Rule chunks:",
-        sum(1 for c in chunks if c.metadata["section"] == "rule")
-    )
+    for start in range(0, len(chunks), batch_size):
+        end = start + batch_size
+
+        batch_chunks = chunks[start:end]
+        batch_ids = ids[start:end]
+
+        vector_store.add_documents(
+            documents=batch_chunks,
+            ids=batch_ids,
+        )
+
+
+
+if __name__ == "__main__":
+    ingest_policies()

@@ -13,6 +13,7 @@ dependencies = [
     "langchain-community>=0.4.2",
     "langchain-core>=1.8.1",
     "langchain-openai>=1.8.0",
+    "langchain-postgres>=0.0.19",
     "langgraph>=1.2.22",
     "langgraph-checkpoint-postgres>=3.2.1",
     "psycopg[binary,pool]>=3.3.9",
