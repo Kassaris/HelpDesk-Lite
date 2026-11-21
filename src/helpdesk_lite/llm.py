@@ -8,7 +8,7 @@ from pydantic import BaseModel
 load_dotenv()  
 
 
-MODEL = os.getenv("MODEL") #or f"azure_openai:{os.getenv('AZURE_OPENAI_DEPLOYMENT_NAME', 'gpt-4.1-mini')}"
+MODEL = os.getenv("MODEL") or f"azure_openai:{os.getenv('AZURE_OPENAI_DEPLOYMENT_NAME', 'gpt-4.1-mini')}"
 
 
 @lru_cache  # the first call builds the model, later calls return the same object
@@ -21,6 +21,6 @@ def structured(schema: type[BaseModel]):
     """Model that returns a validated Pydantic object instead of free text."""
     model = chat_model()
     # Claude models reject forced tool calls, so use JSON-schema mode for them.
-    # if MODEL.startswith("anthropic:"):
-    #     return model.with_structured_output(schema, method="json_schema")
+    if MODEL.startswith("anthropic:"):
+        return model.with_structured_output(schema, method="json_schema")
     return model.with_structured_output(schema)

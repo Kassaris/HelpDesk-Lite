@@ -1,5 +1,6 @@
 from typing import Optional 
 
+
 # For a real problem ("my VPN is broken") we need all five facts.
 # The demo message never says device or office, so the assistant must ASK.
 ESSENTIAL_FIELDS_PROBLEM = ["employee", "application", "symptom", "device", "office"]
@@ -9,7 +10,6 @@ ESSENTIAL_FIELDS_PROBLEM = ["employee", "application", "symptom", "device", "off
 ESSENTIAL_FIELDS_HOWTO = ["application", "symptom"]
 
 
-# --- words that mean "this is an account / credential problem" ----------------
 # Rule 5 looks for these words in the symptom text.
 CREDENTIAL_KEYWORDS = (
     "password", "login", "log in", "sign in", "locked", "credential",

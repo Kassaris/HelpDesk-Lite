@@ -2,7 +2,7 @@ from typing import Annotated, Literal, Optional, TypedDict
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
-# --------------------------------------------------------------------------- 1. extracted fields
+# extracted fields
 class RequestFields(BaseModel):
     """Structured fields extracted from an IT support request"""
 
@@ -67,3 +67,7 @@ class HelpdeskState(TypedDict, total=False):
     proposal: Optional[dict]                 # the single action proposed for approval
     decision: Optional[str]                  # "approved" or "rejected" (from the human)
     result: Optional[dict]                   # the ticket created once the action runs
+    # Position in `messages` where the CURRENT request starts. extract() reads only
+    # from here on, so facts from an earlier request cannot leak into a new one.
+    # Missing = 0 = "the whole conversation", correct for the first request.
+    request_start: int
