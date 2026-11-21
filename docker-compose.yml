@@ -92,10 +92,6 @@ services:
           echo "policy-ingest: already done, skipping"
           exit 0
         fi
-        if [ -z "$$AZURE_EMBEDDING_API_KEY" ]; then
-          echo "policy-ingest: AZURE_EMBEDDING_API_KEY is empty, skipping"
-          exit 0
-        fi
         python src/helpdesk_lite/ingestion/ingest_policies.py && touch /state/policies.done
     restart: "no"
 
