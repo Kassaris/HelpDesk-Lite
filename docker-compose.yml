@@ -32,6 +32,69 @@ services:
       retries: 10
       start_period: 30s
 
+  neo4j-seed:
+    image: neo4j:5.26
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    volumes:
+      - ./starter-data/graph/seed.cypher:/seed.cypher:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        COUNT=$$(cypher-shell -a bolt://neo4j:7687 -u ${NEO4J_USER} -p ${NEO4J_PASSWORD} --format plain "MATCH (n) RETURN count(n);" | tail -n 1)
+        if [ -z "$$COUNT" ]; then
+          echo "neo4j-seed: could not read node count"
+          exit 1
+        fi
+        if [ "$$COUNT" = "0" ]; then
+          echo "neo4j-seed: graph is empty, loading seed"
+          cypher-shell -a bolt://neo4j:7687 -u ${NEO4J_USER} -p ${NEO4J_PASSWORD} -f /seed.cypher
+        else
+          echo "neo4j-seed: graph already has $$COUNT nodes, skipping"
+        fi
+    restart: "no"
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+      PGADMIN_SERVER_JSON_FILE: /pgadmin4/servers.json
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    configs:
+      - source: pgadmin_servers
+        target: /pgadmin4/servers.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  policy-ingest:
+    build: .
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+    volumes:
+      - ingest_state:/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -f /state/policies.done ]; then
+          echo "policy-ingest: already done, skipping"
+          exit 0
+        fi
+        python src/helpdesk_lite/ingestion/ingest_policies.py && touch /state/policies.done
+    restart: "no"
+
   app:
     build: .
     env_file: .env
@@ -50,3 +113,22 @@ services:
 volumes:
   postgres_data:
   neo4j_data:
+  pgadmin_data:
+  ingest_state:
+
+configs:
+  pgadmin_servers:
+    content: |
+      {
+        "Servers": {
+          "1": {
+            "Name": "HelpDesk Lite (Postgres)",
+            "Group": "Servers",
+            "Host": "postgres",
+            "Port": 5432,
+            "MaintenanceDB": "${POSTGRES_DB:-helpdesk}",
+            "Username": "${POSTGRES_USER:-helpdesk}",
+            "SSLMode": "prefer"
+          }
+        }
+      }

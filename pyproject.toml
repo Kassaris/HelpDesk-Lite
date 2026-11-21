@@ -10,13 +10,17 @@ requires-python = "==3.12.*"
 dependencies = [
     "chainlit>=2.12.0",
     "langchain>=1.5.0",
+    "langchain-community>=0.4.2",
     "langchain-core>=1.8.1",
     "langchain-openai>=1.8.0",
+    "langchain-postgres>=0.0.19",
     "langgraph>=1.2.22",
     "langgraph-checkpoint-postgres>=3.2.1",
+    "neo4j>=6.4.1",
     "psycopg[binary,pool]>=3.3.9",
     "pydantic>=2.14.3",
     "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.3",
 ]
 
 [project.scripts]
