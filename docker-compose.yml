@@ -73,6 +73,31 @@ services:
       postgres:
         condition: service_healthy
 
+  policy-ingest:
+    build: .
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+    volumes:
+      - ingest_state:/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -f /state/policies.done ]; then
+          echo "policy-ingest: already done, skipping"
+          exit 0
+        fi
+        if [ -z "$$AZURE_EMBEDDING_API_KEY" ]; then
+          echo "policy-ingest: AZURE_EMBEDDING_API_KEY is empty, skipping"
+          exit 0
+        fi
+        python src/helpdesk_lite/ingestion/ingest_policies.py && touch /state/policies.done
+    restart: "no"
 
   app:
     build: .
@@ -93,6 +118,7 @@ volumes:
   postgres_data:
   neo4j_data:
   pgadmin_data:
+  ingest_state:
 
 configs:
   pgadmin_servers:
