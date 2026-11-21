@@ -6,24 +6,47 @@ Two kinds of pause can come back from the graph:
 """
 
 import logging
-from uuid import uuid4
+#from uuid import uuid4
 
+import os
 import chainlit as cl
 from langchain_core.messages import HumanMessage
-from langgraph.types import Command  # Command(resume=...) continues a paused graph
+from langgraph.types import Command
 
-from helpdesk_lite.graph.runtime import get_graph  # graph wired to the Postgres checkpointer
-
+from helpdesk_lite.graph.runtime import get_graph, pending_interrupt   
 logger = logging.getLogger(__name__)
 
 
+@cl.password_auth_callback
+def auth(username: str, password: str):
+    """Login: any username, one shared password from .env. Returns None to reject."""
+    expected = os.getenv("APP_PASSWORD")
+    # An unset password must never let everyone in.
+    if expected and password == expected:
+        return cl.User(identifier=username)
+    return None
+
+
+def _config() -> dict:
+    """The graph config for this user: the thread_id is the key to their saved state."""
+    user = cl.user_session.get("user")
+    return {"configurable": {"thread_id": f"user-{user.identifier}"}}
+
 @cl.on_chat_start
 async def start():
-    """A new chat window = a new conversation = a new thread_id."""
-    # The thread_id is the key the checkpointer files this conversation under.
-    cl.user_session.set("thread_id", str(uuid4()))
-    # Not waiting for a clarification answer yet.
+    """Runs on every page load, refresh and reconnect: look for unfinished work first."""
     cl.user_session.set("awaiting_clarify", False)
+    config = _config()
+    graph = await get_graph()
+
+    # Is this user's saved conversation waiting for a clarification or an approval?
+    if await pending_interrupt(graph, config):
+        await cl.Message(content="Welcome back. You have an unfinished request.").send()
+        # Input None = "continue from the saved checkpoint". The paused node asks again,
+        # and _drive() shows the question or the Approve / Reject buttons.
+        await _drive(None, config)
+        return
+
     await cl.Message(content="Hi! I'm HelpDesk Lite. Describe your IT problem.").send()
 
 
@@ -83,7 +106,7 @@ async def _drive(graph_input, config):
 @cl.on_message
 async def on_message(message: cl.Message):
     """Route each user message: an answer to a clarification, or a new message."""
-    config = {"configurable": {"thread_id": cl.user_session.get("thread_id")}}
+    config = _config()
     try:
         if cl.user_session.get("awaiting_clarify"):
             # The graph is paused on a question: this message is the answer.

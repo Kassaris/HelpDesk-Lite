@@ -1,9 +1,7 @@
 """CONTRACT between the Workflow role and the Knowledge role.
 
-The graph needs three lookups. The Knowledge teammate owns the real
-implementations (Neo4j and pgvector). Until they exist, each function raises
-NotImplementedError instead of inventing data. The graph nodes only ever call
-these three names, so replacing a body is all the Knowledge role has to do.
+The graph needs three lookups. The graph nodes only ever call
+these three names.
 """
 
 from typing import Optional
@@ -93,7 +91,7 @@ def get_service_status(application: str) -> dict:
     # Returning empty lists (not an error) means "nothing found", which the rules handle.
     empty = {"application": application, "dependencies": [], "outages": []}
 
-    # --- 1. find the application ------------------------------------------------
+    # find the application
     # CONTAINS is a partial match. We test both directions so "VPN" finds
     # "Corporate VPN" and "Corporate VPN client" also finds "Corporate VPN".
     # ORDER BY size(...) puts the SHORTEST name first, the closest match;

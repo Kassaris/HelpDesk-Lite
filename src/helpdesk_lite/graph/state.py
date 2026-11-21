@@ -36,6 +36,22 @@ class RequestFields(BaseModel):
         description="how_to: a question about how to do something; access_problem: cannot log in, locked out, "
         "password, VPN connection; incident: something is broken or erroring; other.",
     )
+    # The model judges the REAL problem; rules.py only reads this value. No word lists.
+    # Literal limits the answer to these exact values, so rules.py can compare safely.
+    issue_category: Optional[Literal["security", "credentials", "connectivity", "other"]] = Field(
+        None,
+        description=(
+            "Classify the underlying problem, not the fix the user asks for. "
+            "security: a possible compromise or security incident, such as phishing, malware, "
+            "a lost or stolen device, a suspicious email or link, or credentials typed into "
+            "a suspicious page. Choose security whenever there is doubt about a compromise, "
+            "even if credentials are also involved. "
+            "credentials: cannot sign in, forgotten or expired password, locked account or "
+            "MFA problem, with no sign of compromise. "
+            "connectivity: something cannot connect (VPN, Wi-Fi, network). "
+            "other: anything else."
+        ),
+    )
 
 # The assistant must choose exactly one of these
 ActionCode = Literal["A", "B", "C", "D", "E"]

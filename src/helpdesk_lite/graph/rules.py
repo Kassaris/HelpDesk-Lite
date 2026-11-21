@@ -10,13 +10,6 @@ ESSENTIAL_FIELDS_PROBLEM = ["employee", "application", "symptom", "device", "off
 ESSENTIAL_FIELDS_HOWTO = ["application", "symptom"]
 
 
-# Rule 5 looks for these words in the symptom text.
-CREDENTIAL_KEYWORDS = (
-    "password", "login", "log in", "sign in", "locked", "credential",
-    "mfa", "reset", "access denied", "can't access", "cannot access",
-)
-
-
 def missing_fields(fields: dict) -> list[str]:
     """Return the names of essential facts that are still empty.
     `fields` is the dict stored in the graph state (a RequestFields turned into
@@ -97,7 +90,21 @@ def choose_action(
     if fields.get("request_type") == "how_to":
         return "A", "This is a how-to question; the policy answers it."
 
-    # Rule 3: an open outage explains the symptom -> link to it (B).
+    # Rule 3: the model classified this as a possible security incident -> escalate (E).
+    # BEFORE the employee, outage and credential rules: a phishing victim must never get
+    # an automatic reset, and a lost laptop needs an engineer.
+    if fields.get("issue_category") == "security":
+        return "E", "This looks like a security incident, so an engineer must handle it; nothing is reset automatically."
+
+    # Rule 4: the employee is not in the directory, or has no team -> escalate (E).
+    # The dataset has one employee whose team is missing from the graph. We
+    # cannot safely reset an account we cannot identify, so an engineer verifies.
+    # `not employee` catches None (not found); `not employee.get("team")` catches
+    # a record that exists but has no team.
+    if not employee or not employee.get("team"):
+        return "E", "The employee or their team is not in the directory, so an engineer must verify them."
+    
+    # Rule 5: an open outage explains the symptom -> link to it (B).
     # IMPORTANT: this check must come BEFORE the credential rule (added next).
     # The demo user wrote "Can you reset my access?", but the VPN depends on an
     # identity provider that is down. A reset would not help, and the brief
@@ -107,24 +114,13 @@ def choose_action(
         first = outages[0]  # link to the first one; the proposal shows its id and title
         return "B", f"Open outage {first.get('id')} ({first.get('title')}) explains this; a reset would not help."
 
-    # Rule 4: the employee is not in the directory, or has no team -> escalate (E).
-    # The dataset has one employee whose team is missing from the graph. We
-    # cannot safely reset an account we cannot identify, so an engineer verifies.
-    # `not employee` catches None (not found); `not employee.get("team")` catches
-    # a record that exists but has no team.
-    if not employee or not employee.get("team"):
-        return "E", "The employee or their team is not in the directory, so an engineer must verify them."
 
-    # Rule 5: the symptom looks like a credential problem -> reset credentials (C).
-    # We only get here when NO outage explains the problem (rule 3 came first).
-    # Build one lower-case string from the symptom and application so the
-    # comparison ignores capital letters.
-    text = f"{fields.get('symptom') or ''} {fields.get('application') or ''}".lower()
-    # any(...) is True if at least one keyword appears anywhere in the text.
-    if any(word in text for word in CREDENTIAL_KEYWORDS):
-        return "C", "No outage found and the symptom points to a credential problem."
+    # Rule 6: the model classified this as a credentials problem -> reset credentials (C).
+    # Only reached when no security incident, unknown employee or outage applies.
+    if fields.get("issue_category") == "credentials":
+        return "C", "No outage found and the problem is classified as a credential problem."
 
-    # Rule 6: nothing else matched -> open a normal ticket (D).
+    # Rule 7: nothing else matched -> open a normal ticket (D).
     # This is the safe default: a human will look at it, and nothing is changed
     # on an account before they do.
     return "D", "No outage or credential cause found, so a ticket is opened."

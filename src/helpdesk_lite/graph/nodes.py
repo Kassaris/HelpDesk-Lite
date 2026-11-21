@@ -309,7 +309,18 @@ def respond_answer(state: HelpdeskState) -> dict:
         for c in proposal.get("citations", [])
     )
 
-    return {"messages": [AIMessage(content=f"{reply.content}\n\nSources: {sources}")]}
+    # EV09: tell the user when the directory could not place them, instead of staying silent.
+    # Only when they actually gave a name; an anonymous how-to question needs no note.
+    employee = proposal.get("employee")
+    named = (proposal.get("fields") or {}).get("employee")
+    note = ""
+    if named and not employee:
+        note = f"\n\nNote: I could not find \"{named}\" in the employee directory."
+    elif employee and not employee.get("team"):
+        note = f"\n\nNote: I could not find a team for {employee.get('name')} in the directory, so the team is unknown."
+
+    return {"messages": [AIMessage(content=f"{reply.content}\n\nSources: {sources}{note}")]}
+
 
 # follow-ups
 class Triage(BaseModel):
