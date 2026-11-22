@@ -43,6 +43,11 @@ def _last_human_index(state: HelpdeskState) -> int:
             return i
     return 0
 
+def _request_text(state: HelpdeskState) -> str:
+    """The first message of the CURRENT request (the one that started it)."""
+    messages = state["messages"][state.get("request_start", 0):]
+    return str(messages[0].content) if messages else ""
+
 # extraction
 def extract(state: HelpdeskState) -> dict:
     """turn the conversation into structured request fields."""
@@ -135,12 +140,40 @@ def check_outages(state: HelpdeskState) -> dict:
     # described in knowledge.py. No application -> empty dict, so no outage matches.
     return {"services": knowledge.get_service_status(app) if app else {}}
 
+# What to look up AFTER the action is chosen, so the policy that justifies the action is cited too.
+# Action A (answer from policy) needs no extra search.
+ACTION_POLICY_QUERY = {
+    "B": "when an outage exists link the request to the outage instead of resetting",
+    "C": "credential reset requires approval and identity verification",
+    "D": "opening a support ticket",
+    "E": "escalation to an engineer and security incidents",
+}
+
+
+def _newest_versions(found: list[dict]) -> list[dict]:
+    """Keep only the chunks of the newest version of each policy, without duplicate chunks."""
+    latest: dict[str, str] = {}
+    for doc in found:
+        key = doc.get("doc_id") or doc.get("title")
+        latest[key] = max(latest.get(key, ""), doc.get("effective_date", ""))
+    kept, seen = [], set()
+    for doc in found:
+        key = doc.get("doc_id") or doc.get("title")
+        if doc.get("effective_date", "") == latest[key] and doc.get("text") not in seen:
+            seen.add(doc.get("text"))
+            kept.append(doc)
+    return kept
+
 def retrieve_policies(state: HelpdeskState) -> dict:
     """semantic policy search; when two versions exist the newer one wins."""
 
     # Build the search text from what the user is asking about.
     fields = state.get("fields") or {}
-    query = f"{fields.get('application') or ''} {fields.get('symptom') or ''}".strip()
+        # A how-to question is searched by its own words; a problem by what is affected.
+    if fields.get("request_type") == "how_to":
+        query = _request_text(state)
+    else:
+        query = f"{fields.get('application') or ''} {fields.get('symptom') or ''}".strip()
 
     # Ask the knowledge layer (pgvector). Each result is one chunk with its metadata:
     # doc_id, source, title, version, status, effective_date, text.
@@ -162,8 +195,7 @@ def retrieve_policies(state: HelpdeskState) -> dict:
     ]
 
     # Store the chunks. decide() will turn them into citations (source + date).
-    return {"policies": kept}
-
+    return {"policies": _newest_versions(knowledge.search_policies(query))}
 
 # decision
 def decide(state: HelpdeskState) -> dict:
@@ -176,6 +208,12 @@ def decide(state: HelpdeskState) -> dict:
     # The rules in rules.py pick the action code and give a one-sentence reason.
     code, reason = choose_action(fields, employee, services, state.get("missing") or [])
 
+        # Second search: the policy behind the CHOSEN action (e.g. POL-014 for B).
+    # Merge with the first results, keeping only the newest version of each policy.
+    policies = state.get("policies") or []
+    if code in ACTION_POLICY_QUERY:
+        policies = _newest_versions(policies + knowledge.search_policies(ACTION_POLICY_QUERY[code]))
+
     # For action B we also remember WHICH outage, so execute() can store its id.
     outages = matching_outages(fields, services) if code == "B" else []
 
@@ -184,7 +222,7 @@ def decide(state: HelpdeskState) -> dict:
     # so remember which (doc_id, version) pairs we already added.
     citations = []
     seen = set()
-    for policy in state.get("policies") or []:
+    for policy in policies:
         key = (policy.get("doc_id"), policy.get("version"))
         if key in seen:
             continue
@@ -199,6 +237,8 @@ def decide(state: HelpdeskState) -> dict:
             }
         )
 
+        
+
     proposal = {
         # A random id created ONCE here and saved in the checkpoint. It becomes the
         # tickets.request_id, so a restart can never create a second ticket.
@@ -212,8 +252,18 @@ def decide(state: HelpdeskState) -> dict:
         "citations": citations,              # source documents + effective dates
     }
 
+    # Duplicate check (only for actions that would write a ticket).
+    # Use the OFFICIAL application name from Neo4j ("Corporate VPN"), not the user's
+    # wording ("VPN"), so the same problem matches even when it is phrased differently.
+    application = services.get("application") or fields.get("application")
+    proposal["application"] = application
+    if requires_approval(code):
+        proposal["existing_ticket"] = tickets.find_open_ticket(
+            (employee or {}).get("employee_id"), application, code
+        )
+
     # Only one key changes: the proposal. It waits in the state for approval.
-    return {"proposal": proposal}
+    return {"proposal": proposal, "policies": policies}
 
 # approval
 def approval(state: HelpdeskState) -> dict:
@@ -261,7 +311,8 @@ def execute(state: HelpdeskState) -> dict:
         # employee_id is NOT NULL in the table. For action E the employee may be
         # unknown (that is why we escalated), so use a clear placeholder.
         employee_id=employee.get("employee_id") or "UNKNOWN",
-        application=fields.get("application"),
+        # The same official name decide() used for the duplicate check.
+        application=proposal.get("application") or fields.get("application"),
         symptom=fields.get("symptom"),
         action=proposal["action"],
         linked_outage_id=proposal.get("linked_outage_id"),
@@ -273,6 +324,19 @@ def execute(state: HelpdeskState) -> dict:
     # Confirm the result to the user and keep it in the state.
     message = f"Done. {proposal['label']} (ticket #{result['ticket_id']}, status: {result['status']})."
     return {"result": result, "messages": [AIMessage(content=message)]}
+
+def already_open(state: HelpdeskState) -> dict:
+    """The same problem already has an open ticket: tell the user, create nothing."""
+
+    proposal = state["proposal"]
+    existing = proposal["existing_ticket"]
+    message = (
+        f"You already have an open ticket for this: #{existing['ticket_id']} "
+        f"({existing['action']}, {proposal.get('application')}). "
+        "I did not create a new one."
+    )
+    return {"result": existing, "messages": [AIMessage(content=message)]}
+
 
 def reject(state: HelpdeskState) -> dict:
     """A rejected action must never execute: just confirm that nothing was done."""
@@ -428,8 +492,11 @@ def route_after_extract(state: HelpdeskState) -> str:
 
 
 def route_after_decide(state: HelpdeskState) -> str:
-    """Actions that change something need approval; action A answers directly."""
-    return "approval" if requires_approval(state["proposal"]["action"]) else "respond_answer"
+    """Open ticket already exists -> say so; B-E need approval; action A answers directly."""
+    proposal = state["proposal"]
+    if proposal.get("existing_ticket"):
+        return "already_open"
+    return "approval" if requires_approval(proposal["action"]) else "respond_answer"
 
 
 def route_after_approval(state: HelpdeskState) -> str:

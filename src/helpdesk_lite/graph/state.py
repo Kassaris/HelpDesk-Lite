@@ -33,8 +33,7 @@ class RequestFields(BaseModel):
     # and Optional[...] = None means "unknown" is also allowed.
     request_type: Optional[Literal["how_to", "access_problem", "incident", "other"]] = Field(
         None,
-        description="how_to: a question about how to do something; access_problem: cannot log in, locked out, "
-        "password, VPN connection; incident: something is broken or erroring; other.",
+        description="how_to: any question about how something works or what the rules or requirements are, where nothing is broken",
     )
     # The model judges the REAL problem; rules.py only reads this value. No word lists.
     # Literal limits the answer to these exact values, so rules.py can compare safely.
