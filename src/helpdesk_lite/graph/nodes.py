@@ -26,7 +26,6 @@ from langgraph.graph import END
 MAX_CLARIFY_ROUNDS = 2
 
 
-
 def _last_human_text(state: HelpdeskState) -> str:
     """Return the text of the newest human message in the conversation."""
     # Walk the history backwards and return the first message typed by the user.
@@ -35,6 +34,7 @@ def _last_human_text(state: HelpdeskState) -> str:
             return str(message.content)
     return ""
 
+
 def _last_human_index(state: HelpdeskState) -> int:
     """Return the position of the newest human message in `messages` (0 if there is none)."""
     # Walk backwards through positions so the first match is the newest message.
@@ -42,6 +42,7 @@ def _last_human_index(state: HelpdeskState) -> int:
         if state["messages"][i].type == "human":
             return i
     return 0
+
 
 # extraction
 def extract(state: HelpdeskState) -> dict:
@@ -54,12 +55,16 @@ def extract(state: HelpdeskState) -> dict:
     # Send the whole conversation, not just the last message. After the assistant
     # asks "which device?" and the user answers "company laptop, Athens", the model
     # reads that answer together with the original request.
-     # Only the messages of the CURRENT request. request_start is 0 for the first
+    # Only the messages of the CURRENT request. request_start is 0 for the first
     # request and is moved forward by triage() when a new request begins.
-    conversation = state["messages"][state.get("request_start", 0):]
+    conversation = state["messages"][state.get("request_start", 0) :]
 
     extracted = llm.invoke(
-        [SystemMessage(content="Extract the IT support request fields. Use null when a fact is not stated.")]
+        [
+            SystemMessage(
+                content="Extract the IT support request fields. Use null when a fact is not stated."
+            )
+        ]
         + conversation
     )
 
@@ -80,13 +85,18 @@ def extract(state: HelpdeskState) -> dict:
     #   missing -> which essential facts are still empty (from rules.py)
     return {"fields": merged, "missing": missing_fields(merged)}
 
+
 # clarification
 def clarify(state: HelpdeskState) -> dict:
     """ask the user for missing facts, pause, then resume with the answer."""
 
     # Build the question from the names of the missing facts,
     # e.g. ["device", "office"] -> "... please tell me your device, office."
-    question = "I need a bit more information: please tell me your " + ", ".join(state["missing"]) + "."
+    question = (
+        "I need a bit more information: please tell me your "
+        + ", ".join(state["missing"])
+        + "."
+    )
 
     # PAUSE HERE. The dict goes to the caller (Chainlit) so it can show the question.
     # "type" lets the UI tell this pause apart from the approval pause later.
@@ -105,7 +115,8 @@ def clarify(state: HelpdeskState) -> dict:
         "clarify_rounds": state.get("clarify_rounds", 0) + 1,
     }
 
-#context gathering
+
+# context gathering
 def lookup_employee(state: HelpdeskState) -> dict:
     """Directory record from Neo4j (None if the employee is unknown)."""
 
@@ -126,6 +137,7 @@ def check_outages(state: HelpdeskState) -> dict:
     # The knowledge layer follows the dependency chain and returns the dict
     # described in knowledge.py. No application -> empty dict, so no outage matches.
     return {"services": knowledge.get_service_status(app) if app else {}}
+
 
 def retrieve_policies(state: HelpdeskState) -> dict:
     """semantic policy search; when two versions exist the newer one wins."""
@@ -150,7 +162,8 @@ def retrieve_policies(state: HelpdeskState) -> dict:
     kept = [
         doc
         for doc in found
-        if doc.get("effective_date", "") == latest[doc.get("doc_id") or doc.get("title")]
+        if doc.get("effective_date", "")
+        == latest[doc.get("doc_id") or doc.get("title")]
     ]
 
     # Store the chunks. decide() will turn them into citations (source + date).
@@ -195,17 +208,28 @@ def decide(state: HelpdeskState) -> dict:
         # A random id created ONCE here and saved in the checkpoint. It becomes the
         # tickets.request_id, so a restart can never create a second ticket.
         "id": str(uuid4()),
-        "action": code,                      # "A".."E"
-        "label": ACTION_LABELS[code],        # human wording, shown on the approval screen
-        "reason": reason,                    # why the rules chose it
-        "employee": employee,                # who it is for (record from Neo4j)
-        "fields": fields,                    # application, symptom, urgency, ...
+        "action": code,  # "A".."E"
+        "label": ACTION_LABELS[code],  # human wording, shown on the approval screen
+        "reason": reason,  # why the rules chose it
+        "employee": employee,  # who it is for (record from Neo4j)
+        "fields": fields,  # application, symptom, urgency, ...
         "linked_outage_id": outages[0].get("id") if outages else None,
-        "citations": citations,              # source documents + effective dates
+        "citations": citations,  # source documents + effective dates
     }
+
+    # Duplicate check (only for actions that would write a ticket).
+    # Use the OFFICIAL application name from Neo4j ("Corporate VPN"), not the user's
+    # wording ("VPN"), so the same problem matches even when it is phrased differently.
+    application = services.get("application") or fields.get("application")
+    proposal["application"] = application
+    if requires_approval(code):
+        proposal["existing_ticket"] = tickets.find_open_ticket(
+            (employee or {}).get("employee_id"), application, code
+        )
 
     # Only one key changes: the proposal. It waits in the state for approval.
     return {"proposal": proposal}
+
 
 # approval
 def approval(state: HelpdeskState) -> dict:
@@ -224,10 +248,16 @@ def approval(state: HelpdeskState) -> dict:
 
     # EXPLICIT approval only. These exact answers mean yes; ANYTHING else
     # (None, "no", "reject", a typo) counts as a rejection. The safe default is "no".
-    approved = answer is True or str(answer).strip().lower() in ("approved", "approve", "yes", "true")
+    approved = answer is True or str(answer).strip().lower() in (
+        "approved",
+        "approve",
+        "yes",
+        "true",
+    )
 
     # Store the decision. The router in 5i reads it to choose execute or reject.
     return {"decision": "approved" if approved else "rejected"}
+
 
 # outcomes
 def execute(state: HelpdeskState) -> dict:
@@ -241,10 +271,13 @@ def execute(state: HelpdeskState) -> dict:
     # One readable line for the policy_citation column,
     # e.g. "POL-002 v2.0 (effective 2026-06-01); POL-001 v1.0 (effective 2025-02-01)".
     # `or None` stores NULL when no policy was found.
-    citation = "; ".join(
-        f"{c.get('doc_id')} v{c.get('version')} (effective {c.get('effective_date')})"
-        for c in proposal.get("citations", [])
-    ) or None
+    citation = (
+        "; ".join(
+            f"{c.get('doc_id')} v{c.get('version')} (effective {c.get('effective_date')})"
+            for c in proposal.get("citations", [])
+        )
+        or None
+    )
 
     # The write. proposal["id"] is the idempotency key: if this node runs a second
     # time (after a restart), the insert does nothing and we get the same ticket back.
@@ -253,7 +286,8 @@ def execute(state: HelpdeskState) -> dict:
         # employee_id is NOT NULL in the table. For action E the employee may be
         # unknown (that is why we escalated), so use a clear placeholder.
         employee_id=employee.get("employee_id") or "UNKNOWN",
-        application=fields.get("application"),
+        # The same official name decide() used for the duplicate check.
+        application=proposal.get("application") or fields.get("application"),
         symptom=fields.get("symptom"),
         action=proposal["action"],
         linked_outage_id=proposal.get("linked_outage_id"),
@@ -266,11 +300,31 @@ def execute(state: HelpdeskState) -> dict:
     message = f"Done. {proposal['label']} (ticket #{result['ticket_id']}, status: {result['status']})."
     return {"result": result, "messages": [AIMessage(content=message)]}
 
+
+def already_open(state: HelpdeskState) -> dict:
+    """The same problem already has an open ticket: tell the user, create nothing."""
+
+    proposal = state["proposal"]
+    existing = proposal["existing_ticket"]
+    message = (
+        f"You already have an open ticket for this: #{existing['ticket_id']} "
+        f"({existing['action']}, {proposal.get('application')}). "
+        "I did not create a new one."
+    )
+    return {"result": existing, "messages": [AIMessage(content=message)]}
+
+
 def reject(state: HelpdeskState) -> dict:
     """A rejected action must never execute: just confirm that nothing was done."""
 
     # No database write, no ticket. We only add a message to the conversation.
-    return {"messages": [AIMessage(content="Understood. I did not run anything and no ticket was created.")]}
+    return {
+        "messages": [
+            AIMessage(
+                content="Understood. I did not run anything and no ticket was created."
+            )
+        ]
+    }
 
 
 def respond_answer(state: HelpdeskState) -> dict:
@@ -281,7 +335,13 @@ def respond_answer(state: HelpdeskState) -> dict:
 
     # Nothing was retrieved -> say so honestly instead of letting the model guess.
     if not policies:
-        return {"messages": [AIMessage(content="I could not find a policy that answers this, so I cannot answer it yet.")]}
+        return {
+            "messages": [
+                AIMessage(
+                    content="I could not find a policy that answers this, so I cannot answer it yet."
+                )
+            ]
+        }
 
     # Give the model ONLY the retrieved policy text as its source material.
     # Each block is labelled with its document so the model can refer to it.
@@ -315,11 +375,13 @@ def respond_answer(state: HelpdeskState) -> dict:
     named = (proposal.get("fields") or {}).get("employee")
     note = ""
     if named and not employee:
-        note = f"\n\nNote: I could not find \"{named}\" in the employee directory."
+        note = f'\n\nNote: I could not find "{named}" in the employee directory.'
     elif employee and not employee.get("team"):
         note = f"\n\nNote: I could not find a team for {employee.get('name')} in the directory, so the team is unknown."
 
-    return {"messages": [AIMessage(content=f"{reply.content}\n\nSources: {sources}{note}")]}
+    return {
+        "messages": [AIMessage(content=f"{reply.content}\n\nSources: {sources}{note}")]
+    }
 
 
 # follow-ups
@@ -354,11 +416,19 @@ def triage(state: HelpdeskState) -> dict:
     # previous problem cannot leak into the new one. The router sees the empty
     # `fields` and sends us to extract.
     return {
-        "fields": {}, "missing": [], "clarify_rounds": 0, "employee": None,
-        "services": {}, "policies": [], "proposal": None, "decision": None, "result": None,
+        "fields": {},
+        "missing": [],
+        "clarify_rounds": 0,
+        "employee": None,
+        "services": {},
+        "policies": [],
+        "proposal": None,
+        "decision": None,
+        "result": None,
         # The new request starts at the user's newest message; older messages are ignored by extract.
         "request_start": _last_human_index(state),
     }
+
 
 def answer_followup(state: HelpdeskState) -> dict:
     """Answer a follow-up from saved state, calling read-only tools when it needs fresh facts."""
@@ -384,7 +454,8 @@ def answer_followup(state: HelpdeskState) -> dict:
                 content="You are an IT support assistant answering a follow-up question. "
                 "Use the saved context below. If it lacks a fact you need (for example which "
                 "teams an outage affects), call a tool. Cite policy documents with their "
-                "effective dates. If you cannot find the answer, say so; never guess.\n\n" + context
+                "effective dates. If you cannot find the answer, say so; never guess.\n\n"
+                + context
             )
         ]
         + state["messages"]
@@ -394,8 +465,10 @@ def answer_followup(state: HelpdeskState) -> dict:
     # routes those to a ToolNode, then back here so the model can use the result.
     return {"messages": [reply]}
 
+
 # routers
 # Each router returns the NAME of the next node (the name used in builder.py).
+
 
 def route_entry(state: HelpdeskState) -> str:
     """First step of every run: a request already exists -> triage, otherwise start extracting."""
@@ -420,8 +493,11 @@ def route_after_extract(state: HelpdeskState) -> str:
 
 
 def route_after_decide(state: HelpdeskState) -> str:
-    """Actions that change something need approval; action A answers directly."""
-    return "approval" if requires_approval(state["proposal"]["action"]) else "respond_answer"
+    """Open ticket already exists -> say so; B-E need approval; action A answers directly."""
+    proposal = state["proposal"]
+    if proposal.get("existing_ticket"):
+        return "already_open"
+    return "approval" if requires_approval(proposal["action"]) else "respond_answer"
 
 
 def route_after_approval(state: HelpdeskState) -> str:
