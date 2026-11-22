@@ -62,3 +62,27 @@ def create_ticket(
         ).fetchone()
 
     return {"ticket_id": row[0], "action": row[1], "status": row[2]}
+
+
+def find_open_ticket(employee_id: str, application: str | None, action: str) -> dict | None:
+    """Return the open ticket for the same employee, application and action, or None.
+
+    "Same problem" = same employee_id + same application + same action, while the
+    ticket is still 'open'. decide() calls this BEFORE approval, so the user is told
+    about the existing ticket instead of being asked to approve a duplicate.
+    """
+
+    # An unknown employee or application cannot be matched safely: two different
+    # people without a directory record must not share one ticket.
+    if not employee_id or employee_id == "UNKNOWN" or not application:
+        return None
+
+    with psycopg.connect(_dsn(), autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT ticket_id, action, status FROM tickets "
+            "WHERE employee_id = %s AND application = %s AND action = %s AND status = 'open' "
+            "ORDER BY ticket_id LIMIT 1",
+            (employee_id, application, ACTION_NAMES[action]),
+        ).fetchone()
+
+    return {"ticket_id": row[0], "action": row[1], "status": row[2]} if row else None
