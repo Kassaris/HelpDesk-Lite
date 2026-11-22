@@ -12,12 +12,19 @@ from dotenv import load_dotenv
 from neo4j import GraphDatabase 
 from langchain_core.tools import tool 
 
+from functools import lru_cache
+
 load_dotenv()
 
 # One driver per process. A driver manages a pool of connections, so we create it
 # once, the first time a query runs, and reuse it afterwards.
 _driver = None
 
+@lru_cache  # the application list never changes while the app runs, so ask Neo4j once
+def list_applications() -> list[str]:
+    """Return the official names of all applications in the graph."""
+    rows = _run("MATCH (a:Application) RETURN a.name AS name ORDER BY name")
+    return [row["name"] for row in rows]
 
 def _run(query: str, **params) -> list[dict]:
     """Run one Cypher query and return the rows as a list of dicts."""
