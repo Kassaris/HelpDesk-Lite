@@ -461,14 +461,68 @@ button:has(svg.lucide-sun):focus-visible {
     background: transparent;
 }
 
+/* ========================================
+   SIDEBAR NEW CHAT - LIGHT MODE HOVER
+   ======================================== */
+
 #sidebar-new-chat:hover::before {
     background: #E2E5E9;
 }
 
+/* ========================================
+   SIDEBAR NEW CHAT - DARK MODE HOVER
+   ======================================== */
+
+.dark #sidebar-new-chat:hover::before {
+    background: transparent;
+}
+
+/* ========================================
+   SIDEBAR NEW CHAT - DARK MODE HOVER
+   ======================================== */
+
+/* Remove the button's original hover background */
+.dark #sidebar-new-chat:hover {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+
+/* Keep only the expanded hover background */
+.dark #sidebar-new-chat:hover::before {
+    inset: 0 0 0 -8px;
+    background: rgba(255, 255, 255, 0.10);
+}
+
+/* ========================================
+   SIDEBAR NEW CHAT - HOVER FIX BOTH THEMES
+   ======================================== */
+
+/* Keep the button content above the hover background */
+#sidebar-new-chat {
+    position: relative;
+    isolation: isolate;
+}
+
+/* Hover background */
+#sidebar-new-chat::before {
+    z-index: -1;
+}
+
+/* Keep text and icon visible */
 #sidebar-new-chat svg,
 #sidebar-new-chat span {
     position: relative;
     z-index: 1;
+}
+
+/* Light mode text and icon color */
+#sidebar-new-chat {
+    color: #334155;
+}
+
+/* Dark mode text and icon color */
+.dark #sidebar-new-chat {
+    color: #E5E7EB;
 }
 
 
