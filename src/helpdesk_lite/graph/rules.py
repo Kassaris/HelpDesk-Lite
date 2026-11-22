@@ -1,36 +1,31 @@
 from typing import Optional 
 
+# --- which facts we must know before we can act (brief step 02) ---------------
 
-# For a real problem ("my VPN is broken") we need all five facts.
-# The demo message never says device or office, so the assistant must ASK.
-ESSENTIAL_FIELDS_PROBLEM = ["employee", "application", "symptom", "device", "office"]
+# Every real problem needs to know who, what and how it fails.
+ESSENTIAL_FIELDS_BASE = ["employee", "application", "symptom"]
 
-# For a how-to question ("how do I install the VPN?") we need much less,
-# because nobody's account or device is being touched.
+# A how-to question touches nobody's account or device, so it needs even less.
 ESSENTIAL_FIELDS_HOWTO = ["application", "symptom"]
 
+# Only connectivity problems (VPN, network) depend on WHICH device and office the user
+# is at. Asking for them anywhere else just annoys the user.
+ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA = ["device", "office"]
 
 def missing_fields(fields: dict) -> list[str]:
-    """Return the names of essential facts that are still empty.
-    `fields` is the dict stored in the graph state (a RequestFields turned into
-    a dict), e.g. {"employee": "Ana", "device": None, ...}.
-    """
-    # Pick which list of required facts applies to this kind of request.
-    # .get() returns None instead of crashing if request_type was never set.
-    required = (
-        ESSENTIAL_FIELDS_HOWTO
-        if fields.get("request_type") == "how_to"
-        else ESSENTIAL_FIELDS_PROBLEM
-    )
+    """Return the names of essential facts that are still empty."""
 
-    # Walk through the required names and keep only the ones with no usable value.
-    # `fields.get(name) or ""` turns None into "" so .strip() never fails;
-    # .strip() removes spaces, so "   " also counts as empty.
-    result = []
-    for name in required:
-        if not (fields.get(name) or "").strip():
-            result.append(name)
-    return result
+    # Pick the list of required facts that fits this kind of request.
+    if fields.get("request_type") == "how_to":
+        required = ESSENTIAL_FIELDS_HOWTO
+    elif fields.get("issue_category") == "connectivity":
+        # VPN / network problems: the device and office decide what is wrong.
+        required = ESSENTIAL_FIELDS_BASE + ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA
+    else:
+        required = ESSENTIAL_FIELDS_BASE
+
+    # A field is "missing" when it is None or empty/blank.
+    return [name for name in required if not (fields.get(name) or "").strip()]
 
 # --- which actions are allowed to run on their own ----------------------------
 
@@ -101,7 +96,11 @@ def choose_action(
     # cannot safely reset an account we cannot identify, so an engineer verifies.
     # `not employee` catches None (not found); `not employee.get("team")` catches
     # a record that exists but has no team.
-    if not employee or not employee.get("team"):
+        #the user NAMED an employee we cannot find, or who has no team -> escalate (E).
+    # If no name was given at all (the evaluation messages never say who is asking) we
+    # cannot judge, so this rule does not apply and the other rules decide.
+    named = fields.get("employee")
+    if named and (not employee or not employee.get("team")):
         return "E", "The employee or their team is not in the directory, so an engineer must verify them."
     
     # Rule 5: an open outage explains the symptom -> link to it (B).

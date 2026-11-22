@@ -58,8 +58,16 @@ def extract(state: HelpdeskState) -> dict:
     # request and is moved forward by triage() when a new request begins.
     conversation = state["messages"][state.get("request_start", 0):]
 
+        # The official application names, read from Neo4j. Without this list the model
+    # writes the user's words ("mailbox"), which never match "Webmail & Calendar".
+    apps = ", ".join(knowledge.list_applications())
+
     extracted = llm.invoke(
-        [SystemMessage(content="Extract the IT support request fields. Use null when a fact is not stated.")]
+        [SystemMessage(content=(
+            "Extract the IT support request fields. Use null when a fact is not stated. "
+            f"If the request concerns one of these company applications, set `application` to its "
+            f"EXACT name from this list: {apps}. Otherwise write what the user said."
+        ))]
         + conversation
     )
 

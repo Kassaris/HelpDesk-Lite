@@ -48,7 +48,7 @@ class RequestFields(BaseModel):
             "even if credentials are also involved. "
             "credentials: cannot sign in, forgotten or expired password, locked account or "
             "MFA problem, with no sign of compromise. "
-            "connectivity: something cannot connect (VPN, Wi-Fi, network). "
+            "connectivity: a network-level problem such as VPN, Wi-Fi or the office network (NOT a sign-in error or an application error). "
             "other: anything else."
         ),
     )
