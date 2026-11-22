@@ -40,6 +40,7 @@ def build_graph(checkpointer=None):
     graph.add_node("execute", nodes.execute)                  # approved: write the ticket, exactly once
     graph.add_node("reject", nodes.reject)                    # rejected: do nothing, say so
     graph.add_node("respond_answer", nodes.respond_answer)    # action A: answer from policy
+    graph.add_node("already_open", nodes.already_open)        # same problem has an open ticket: no new one
 
     # ToolNode runs whichever tool the model asked for and adds the result as a message.
     graph.add_node("followup_tools", ToolNode(knowledge.TOOLS))
@@ -65,13 +66,13 @@ def build_graph(checkpointer=None):
     graph.add_edge("retrieve_policies", "decide")
 
     # --- decide: B-E need approval, A answers directly ---
-    graph.add_conditional_edges("decide", nodes.route_after_decide, ["approval", "respond_answer"])
+    graph.add_conditional_edges("decide", nodes.route_after_decide, ["approval", "respond_answer", "already_open"])
 
     # --- approval: only an explicit "approved" reaches execute ---
     graph.add_conditional_edges("approval", nodes.route_after_approval, ["execute", "reject"])
 
     # --- every outcome ends the run ---
-    for last in ("respond_answer", "execute", "reject"):
+    for last in ("respond_answer", "execute", "reject", "already_open"):
         graph.add_edge(last, END)
 
     # compile() freezes the graph. The checkpointer is what makes interrupt() work at all.
