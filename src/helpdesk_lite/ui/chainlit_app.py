@@ -21,9 +21,9 @@ async def start():
     thread_id = str(uuid4())
     cl.user_session.set("thread_id", thread_id)
 
-    await cl.Message(
-        content="Hi! I'm HelpDesk Lite. How can I help you?"
-    ).send()
+    # await cl.Message(
+    #     content="Hi! I'm HelpDesk Lite. How can I help you?"
+    # ).send()
 
 
 @cl.on_message
