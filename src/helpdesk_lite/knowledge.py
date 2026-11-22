@@ -10,6 +10,7 @@ import os
 
 from dotenv import load_dotenv  
 from neo4j import GraphDatabase 
+from langchain_core.tools import tool 
 
 load_dotenv()
 
@@ -153,21 +154,7 @@ def get_service_status(application: str) -> dict:
 
     return {"application": official_name, "dependencies": dependencies, "outages": outages}
 
-def search_policies(query: str, k: int = 4) -> list[dict]:
-    """Semantic search over the policy documents in pgvector.
-
-    Returns up to k results:
-        [{"doc_id": "POL-002", "source": "POL-002_v2-0.md",
-          "title": "Password Reset Policy", "version": "2.0",
-          "status": "current",             # "current" or "superseded"
-          "effective_date": "2026-06-01",  # ISO string, YYYY-MM-DD
-          "text": "..."}]
-    The search must use the same embeddings as ingest_policies.py.
-    """
-    # One shared vector store per process. Building it creates the embedding client and a
-# database connection, so we do it once, on first use.
 _store = None
-
 
 def _get_store():
     """Return the pgvector policy store, built with the SAME embeddings as the ingestion."""
@@ -182,7 +169,30 @@ def _get_store():
 
 
 def search_policies(query: str, k: int = 4) -> list[dict]:
-    """...(keep the docstring you already have)..."""
+    """Semantic search over the policy documents in pgvector.
+
+    Embeds the query with the same Azure embedding model that the ingestion script
+    used, and returns the k closest policy chunks. Only chunks whose status is
+    "current" are searched, so superseded versions (e.g. POL-002 v1.0) never come back.
+
+    Args:
+        query: what to look for, e.g. "VPN cannot connect".
+        k: the maximum number of chunks to return.
+
+    Returns:
+        A list of up to k dicts, closest match first. Empty for an empty query.
+        [{"doc_id": "POL-002",                  # the policy's id
+          "source": "POL-002_v2-0.md",          # the file name, used for citations
+          "title": "Password Reset Policy",
+          "version": "2.0",
+          "status": "current",
+          "effective_date": "2026-06-01",       # ISO string, YYYY-MM-DD
+          "section": "rule",                    # "introduction" or "rule"
+          "rule_id": "...",                     # the rule within the policy (None for introductions)
+          "text": "..."}]                       # the chunk's content
+
+    Needs the AZURE_EMBEDDING_* settings in .env and the policies already ingested.
+    """
 
     # An empty query would embed an empty string and return arbitrary passages.
     if not query.strip():
@@ -200,34 +210,64 @@ def search_policies(query: str, k: int = 4) -> list[dict]:
     return [
         {
             "doc_id": doc.metadata.get("doc_id"),
-            "source": doc.metadata.get("source"),          # the file name, e.g. POL-002_v2-0.md
+            "source": doc.metadata.get("source"),
             "title": doc.metadata.get("title"),
             "version": doc.metadata.get("version"),
             "status": doc.metadata.get("status"),
-            "effective_date": doc.metadata.get("effective_date"),  # ISO string
-            "section": doc.metadata.get("section"),        # "introduction" or "rule"
+            "effective_date": doc.metadata.get("effective_date"),
+            "section": doc.metadata.get("section"),
             "rule_id": doc.metadata.get("rule_id"),
             "text": doc.page_content,
         }
         for doc in docs
     ]
 
-from langchain_core.tools import tool  # put this import at the top of the file
+
 
 @tool
 def get_employee_tool(name_or_email: str) -> dict:
-    """Look up one employee by full name or email. ..."""
+    """Look up one employee by full name or email.
+
+    Returns their name, email, team and office. Returns {"found": false} when
+    nobody matches. Use this to answer questions about who someone is or which
+    team they belong to.
+    """
     employee = get_employee(name_or_email)
     return employee if employee else {"found": False}
 
 @tool
 def get_service_status_tool(application: str) -> dict:
-    """Get the services an application depends on and any OPEN outages affecting it. ..."""
+    """Get the services an application depends on and any OPEN outages affecting it.
+
+    Use this to explain why a problem happens, or to answer follow-up questions such
+    as "which teams or offices are affected by this outage?" and "is there an outage
+    behind my problem?". It follows dependency chains, so an outage on a service the
+    application relies on (for example the identity provider behind the VPN) is found.
+
+    Args:
+        application: the application name. Partial names work: "VPN" finds
+            "Corporate VPN".
+
+    Returns:
+        A dict with:
+          - application: the official application name that was matched.
+          - dependencies: the names of every service it depends on.
+          - outages: the open outages that affect it. Each has an id, the affected
+            service, a title, a severity, the affected offices and the list of
+            affected teams.
+        Empty dependencies and outages mean the application is unknown or nothing
+        is wrong with it.
+    """
     return get_service_status(application)
 
 @tool
 def search_policies_tool(query: str) -> list[dict]:
-    """Search the IT policy documents and return the most relevant passages. ..."""
+    """Search the IT policy documents and return the most relevant passages.
+
+    Each result names its source document, version, status (current or
+    superseded) and effective date. Always cite the source document and
+    effective date in the answer.
+    """
     return search_policies(query)
 
 TOOLS = [get_employee_tool, get_service_status_tool, search_policies_tool]
