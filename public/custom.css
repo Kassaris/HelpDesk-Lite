@@ -653,3 +653,39 @@ body:has(#email):has(#password) div.bg-muted:has(> img[src$="/favicon"]) {
 body.dark:has(#email):has(#password) div.bg-muted:has(> img[src$="/favicon"]) {
     background: linear-gradient(135deg, #111827, #164E63) !important;
 }
+
+
+/* ========================================
+   APPROVAL BUTTONS - APPROVE / REJECT
+   ======================================== */
+
+/* Both buttons */
+button[data-helpdesk-action="approve"],
+button[data-helpdesk-action="reject"] {
+    width: 120px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    padding: 0 16px !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    border: none !important;
+    border-radius: 8px !important;
+}
+
+/* Approve - Green */
+button[data-helpdesk-action="approve"] {
+    background-color: #16A34A !important;
+}
+
+button[data-helpdesk-action="approve"]:hover {
+    background-color: #15803D !important;
+}
+
+/* Reject - Red */
+button[data-helpdesk-action="reject"] {
+    background-color: #DC2626 !important;
+}
+
+button[data-helpdesk-action="reject"]:hover {
+    background-color: #B91C1C !important;
+}
