@@ -43,6 +43,11 @@ def _last_human_index(state: HelpdeskState) -> int:
             return i
     return 0
 
+def _request_text(state: HelpdeskState) -> str:
+    """The first message of the CURRENT request (the one that started it)."""
+    messages = state["messages"][state.get("request_start", 0):]
+    return str(messages[0].content) if messages else ""
+
 # extraction
 def extract(state: HelpdeskState) -> dict:
     """turn the conversation into structured request fields."""
@@ -70,7 +75,7 @@ def extract(state: HelpdeskState) -> dict:
         ))]
         + conversation
     )
-    
+
     # .model_dump() turns the Pydantic object into a plain dict. We store dicts
     # because the Postgres checkpointer must be able to save the state.
     new = extracted.model_dump()
@@ -135,12 +140,40 @@ def check_outages(state: HelpdeskState) -> dict:
     # described in knowledge.py. No application -> empty dict, so no outage matches.
     return {"services": knowledge.get_service_status(app) if app else {}}
 
+# What to look up AFTER the action is chosen, so the policy that justifies the action is cited too.
+# Action A (answer from policy) needs no extra search.
+ACTION_POLICY_QUERY = {
+    "B": "when an outage exists link the request to the outage instead of resetting",
+    "C": "credential reset requires approval and identity verification",
+    "D": "opening a support ticket",
+    "E": "escalation to an engineer and security incidents",
+}
+
+
+def _newest_versions(found: list[dict]) -> list[dict]:
+    """Keep only the chunks of the newest version of each policy, without duplicate chunks."""
+    latest: dict[str, str] = {}
+    for doc in found:
+        key = doc.get("doc_id") or doc.get("title")
+        latest[key] = max(latest.get(key, ""), doc.get("effective_date", ""))
+    kept, seen = [], set()
+    for doc in found:
+        key = doc.get("doc_id") or doc.get("title")
+        if doc.get("effective_date", "") == latest[key] and doc.get("text") not in seen:
+            seen.add(doc.get("text"))
+            kept.append(doc)
+    return kept
+
 def retrieve_policies(state: HelpdeskState) -> dict:
     """semantic policy search; when two versions exist the newer one wins."""
 
     # Build the search text from what the user is asking about.
     fields = state.get("fields") or {}
-    query = f"{fields.get('application') or ''} {fields.get('symptom') or ''}".strip()
+        # A how-to question is searched by its own words; a problem by what is affected.
+    if fields.get("request_type") == "how_to":
+        query = _request_text(state)
+    else:
+        query = f"{fields.get('application') or ''} {fields.get('symptom') or ''}".strip()
 
     # Ask the knowledge layer (pgvector). Each result is one chunk with its metadata:
     # doc_id, source, title, version, status, effective_date, text.
@@ -162,8 +195,7 @@ def retrieve_policies(state: HelpdeskState) -> dict:
     ]
 
     # Store the chunks. decide() will turn them into citations (source + date).
-    return {"policies": kept}
-
+    return {"policies": _newest_versions(knowledge.search_policies(query))}
 
 # decision
 def decide(state: HelpdeskState) -> dict:
@@ -176,6 +208,12 @@ def decide(state: HelpdeskState) -> dict:
     # The rules in rules.py pick the action code and give a one-sentence reason.
     code, reason = choose_action(fields, employee, services, state.get("missing") or [])
 
+        # Second search: the policy behind the CHOSEN action (e.g. POL-014 for B).
+    # Merge with the first results, keeping only the newest version of each policy.
+    policies = state.get("policies") or []
+    if code in ACTION_POLICY_QUERY:
+        policies = _newest_versions(policies + knowledge.search_policies(ACTION_POLICY_QUERY[code]))
+
     # For action B we also remember WHICH outage, so execute() can store its id.
     outages = matching_outages(fields, services) if code == "B" else []
 
@@ -184,7 +222,7 @@ def decide(state: HelpdeskState) -> dict:
     # so remember which (doc_id, version) pairs we already added.
     citations = []
     seen = set()
-    for policy in state.get("policies") or []:
+    for policy in policies:
         key = (policy.get("doc_id"), policy.get("version"))
         if key in seen:
             continue
@@ -198,6 +236,8 @@ def decide(state: HelpdeskState) -> dict:
                 "effective_date": policy.get("effective_date"),
             }
         )
+
+        
 
     proposal = {
         # A random id created ONCE here and saved in the checkpoint. It becomes the
@@ -223,7 +263,7 @@ def decide(state: HelpdeskState) -> dict:
         )
 
     # Only one key changes: the proposal. It waits in the state for approval.
-    return {"proposal": proposal}
+    return {"proposal": proposal, "policies": policies}
 
 # approval
 def approval(state: HelpdeskState) -> dict:

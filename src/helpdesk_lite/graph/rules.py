@@ -5,26 +5,18 @@ from typing import Optional
 # Every real problem needs to know who, what and how it fails.
 ESSENTIAL_FIELDS_BASE = ["employee", "application", "symptom"]
 
-# A how-to question touches nobody's account or device, so it needs even less.
-ESSENTIAL_FIELDS_HOWTO = ["application", "symptom"]
-
 # Only connectivity problems (VPN, network) depend on WHICH device and office the user
 # is at. Asking for them anywhere else just annoys the user.
 ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA = ["device", "office"]
 
 def missing_fields(fields: dict) -> list[str]:
     """Return the names of essential facts that are still empty."""
-
-    # Pick the list of required facts that fits this kind of request.
+    # A how-to or policy question needs no further facts: the question itself is enough.
     if fields.get("request_type") == "how_to":
-        required = ESSENTIAL_FIELDS_HOWTO
-    elif fields.get("issue_category") == "connectivity":
-        # VPN / network problems: the device and office decide what is wrong.
+        return []
+    required = ESSENTIAL_FIELDS_BASE
+    if fields.get("issue_category") == "connectivity":
         required = ESSENTIAL_FIELDS_BASE + ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA
-    else:
-        required = ESSENTIAL_FIELDS_BASE
-
-    # A field is "missing" when it is None or empty/blank.
     return [name for name in required if not (fields.get(name) or "").strip()]
 
 # --- which actions are allowed to run on their own ----------------------------
