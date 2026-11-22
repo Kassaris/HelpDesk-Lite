@@ -9,16 +9,30 @@ ESSENTIAL_FIELDS_BASE = ["employee", "application", "symptom"]
 # is at. Asking for them anywhere else just annoys the user.
 ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA = ["device", "office"]
 
+# Words a model may write when it really means "no value". They must count as EMPTY.
+EMPTY_WORDS = {"", "none", "n/a", "na", "unknown", "null", "not stated", "not specified"}
+
+
+def _is_empty(value) -> bool:
+    """True for None, blank strings and placeholder words such as "none" or "unknown"."""
+    return (value or "").strip().lower() in EMPTY_WORDS
+
+
 def missing_fields(fields: dict) -> list[str]:
     """Return the names of essential facts that are still empty."""
-    # A how-to or policy question needs no further facts: the question itself is enough.
-    if fields.get("request_type") == "how_to":
+
+    # These two never need more facts:
+    #  - a how-to / policy question: the question itself is enough;
+    #  - a security report: it goes straight to an engineer, so waiting for details
+    #    (e.g. which application) would only delay it.
+    if fields.get("request_type") == "how_to" or fields.get("issue_category") == "security":
         return []
+
     required = ESSENTIAL_FIELDS_BASE
     if fields.get("issue_category") == "connectivity":
         required = ESSENTIAL_FIELDS_BASE + ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA
-    return [name for name in required if not (fields.get(name) or "").strip()]
 
+    return [name for name in required if _is_empty(fields.get(name))]
 # --- which actions are allowed to run on their own ----------------------------
 
 # The five actions are: A answer, B link outage, C reset, D ticket, E escalate.
