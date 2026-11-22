@@ -16,7 +16,13 @@ class RequestFields(BaseModel):
         None, description="The affected application, e.g. VPN, ERP."
     )
     symptom: Optional[str] = Field(
-        None, description="What goes wrong, in a short phrase."
+        None,
+        description=(
+            "What goes wrong, or what the user is asking for, in a short phrase "
+            "(e.g. 'cannot connect', 'install a software tool'). Null ONLY when the message "
+            "does not say what is wrong or what is wanted, such as 'something is broken' "
+            "or 'can you fix it?'."
+        ),
     )
     urgency: Optional[Literal["low", "medium", "high"]] = Field(
         None, description="high if work is blocked with a deadline within ~3 working days."

@@ -165,36 +165,16 @@ def _newest_versions(found: list[dict]) -> list[dict]:
     return kept
 
 def retrieve_policies(state: HelpdeskState) -> dict:
-    """semantic policy search; when two versions exist the newer one wins."""
-
-    # Build the search text from what the user is asking about.
+    """Brief step 03: semantic policy search; when two versions exist the newer one wins."""
     fields = state.get("fields") or {}
-        # A how-to question is searched by its own words; a problem by what is affected.
+
+    # A how-to question is searched by its own words; a problem by what is affected.
     if fields.get("request_type") == "how_to":
         query = _request_text(state)
     else:
         query = f"{fields.get('application') or ''} {fields.get('symptom') or ''}".strip()
 
-    # Ask the knowledge layer (pgvector). Each result is one chunk with its metadata:
-    # doc_id, source, title, version, status, effective_date, text.
-    found = knowledge.search_policies(query)
-
-    # for every policy (doc_id) remember the NEWEST effective date seen.
-    # `doc_id or title` is a fallback in case a result has no doc_id.
-    latest: dict[str, str] = {}
-    for doc in found:
-        key = doc.get("doc_id") or doc.get("title")
-        latest[key] = max(latest.get(key, ""), doc.get("effective_date", ""))
-
-    # keep every chunk that belongs to that newest version.
-    # An older version's chunks have an earlier date, so they are dropped here.
-    kept = [
-        doc
-        for doc in found
-        if doc.get("effective_date", "") == latest[doc.get("doc_id") or doc.get("title")]
-    ]
-
-    # Store the chunks. decide() will turn them into citations (source + date).
+    # ONE search, then keep only the newest version of each policy.
     return {"policies": _newest_versions(knowledge.search_policies(query))}
 
 # decision
