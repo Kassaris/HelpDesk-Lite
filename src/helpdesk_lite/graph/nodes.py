@@ -58,16 +58,8 @@ def extract(state: HelpdeskState) -> dict:
     # request and is moved forward by triage() when a new request begins.
     conversation = state["messages"][state.get("request_start", 0):]
 
-        # The official application names, read from Neo4j. Without this list the model
-    # writes the user's words ("mailbox"), which never match "Webmail & Calendar".
-    apps = ", ".join(knowledge.list_applications())
-
     extracted = llm.invoke(
-        [SystemMessage(content=(
-            "Extract the IT support request fields. Use null when a fact is not stated. "
-            f"If the request concerns one of these company applications, set `application` to its "
-            f"EXACT name from this list: {apps}. Otherwise write what the user said."
-        ))]
+        [SystemMessage(content="Extract the IT support request fields. Use null when a fact is not stated.")]
         + conversation
     )
 
@@ -212,6 +204,16 @@ def decide(state: HelpdeskState) -> dict:
         "citations": citations,              # source documents + effective dates
     }
 
+    # Duplicate check (only for actions that would write a ticket).
+    # Use the OFFICIAL application name from Neo4j ("Corporate VPN"), not the user's
+    # wording ("VPN"), so the same problem matches even when it is phrased differently.
+    application = services.get("application") or fields.get("application")
+    proposal["application"] = application
+    if requires_approval(code):
+        proposal["existing_ticket"] = tickets.find_open_ticket(
+            (employee or {}).get("employee_id"), application, code
+        )
+
     # Only one key changes: the proposal. It waits in the state for approval.
     return {"proposal": proposal}
 
@@ -261,7 +263,8 @@ def execute(state: HelpdeskState) -> dict:
         # employee_id is NOT NULL in the table. For action E the employee may be
         # unknown (that is why we escalated), so use a clear placeholder.
         employee_id=employee.get("employee_id") or "UNKNOWN",
-        application=fields.get("application"),
+        # The same official name decide() used for the duplicate check.
+        application=proposal.get("application") or fields.get("application"),
         symptom=fields.get("symptom"),
         action=proposal["action"],
         linked_outage_id=proposal.get("linked_outage_id"),
@@ -273,6 +276,19 @@ def execute(state: HelpdeskState) -> dict:
     # Confirm the result to the user and keep it in the state.
     message = f"Done. {proposal['label']} (ticket #{result['ticket_id']}, status: {result['status']})."
     return {"result": result, "messages": [AIMessage(content=message)]}
+
+def already_open(state: HelpdeskState) -> dict:
+    """The same problem already has an open ticket: tell the user, create nothing."""
+
+    proposal = state["proposal"]
+    existing = proposal["existing_ticket"]
+    message = (
+        f"You already have an open ticket for this: #{existing['ticket_id']} "
+        f"({existing['action']}, {proposal.get('application')}). "
+        "I did not create a new one."
+    )
+    return {"result": existing, "messages": [AIMessage(content=message)]}
+
 
 def reject(state: HelpdeskState) -> dict:
     """A rejected action must never execute: just confirm that nothing was done."""
@@ -428,8 +444,11 @@ def route_after_extract(state: HelpdeskState) -> str:
 
 
 def route_after_decide(state: HelpdeskState) -> str:
-    """Actions that change something need approval; action A answers directly."""
-    return "approval" if requires_approval(state["proposal"]["action"]) else "respond_answer"
+    """Open ticket already exists -> say so; B-E need approval; action A answers directly."""
+    proposal = state["proposal"]
+    if proposal.get("existing_ticket"):
+        return "already_open"
+    return "approval" if requires_approval(proposal["action"]) else "respond_answer"
 
 
 def route_after_approval(state: HelpdeskState) -> str:
