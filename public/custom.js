@@ -169,3 +169,32 @@ loginLogoObserver.observe(document.body, {
 });
 
 positionLoginLogo();
+
+
+/* ========================================
+   APPROVAL BUTTONS - IDENTIFICATION
+   ======================================== */
+
+function styleApprovalButtons() {
+    document.querySelectorAll("button").forEach((button) => {
+        const label = button.textContent.trim();
+
+        if (label === "Approve") {
+            button.setAttribute("data-helpdesk-action", "approve");
+        } else if (label === "Reject") {
+            button.setAttribute("data-helpdesk-action", "reject");
+        }
+    });
+}
+
+/* Detect dynamically rendered Chainlit buttons */
+const approvalButtonsObserver = new MutationObserver(() => {
+    styleApprovalButtons();
+});
+
+approvalButtonsObserver.observe(document.body, {
+    childList: true,
+    subtree: true
+});
+
+styleApprovalButtons();
