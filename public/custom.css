@@ -599,3 +599,57 @@ button:has(svg.lucide-sun):focus-visible {
 .sidebar-logo {
     max-width: 160px;
 }
+
+
+/* ========================================
+   LOGIN PAGE - RESPONSIVE LOGO
+   ======================================== */
+
+.login-logo {
+    position: static !important;
+    display: block !important;
+
+    width: 100% !important;
+    max-width: 300px !important;
+    height: auto !important;
+
+    margin: 0 auto 32px !important;
+    transform: none !important;
+}
+
+
+/* ========================================
+   LOGIN PAGE - INPUT FOCUS COLOR
+   ======================================== */
+
+form:has(#email):has(#password) input:focus-visible {
+    --tw-ring-color: #38BDF8 !important;
+    border-color: #38BDF8 !important;
+    outline-color: #38BDF8 !important;
+}
+
+
+/* ========================================
+   LOGIN PAGE - ORIGINAL IMAGE COLORS
+   ======================================== */
+
+body:has(#email):has(#password) img[src$="/favicon"] {
+    content: url("/public/icon.png") !important;
+    filter: none !important;
+}
+
+
+/* ========================================
+   LOGIN PAGE - RIGHT PANEL BACKGROUND
+   ======================================== */
+
+/* Light Mode */
+body:has(#email):has(#password) div.bg-muted:has(> img[src$="/favicon"]) {
+    background: linear-gradient(135deg, #F1F5F9, #BAE6FD) !important;
+}
+
+/* Dark Mode */
+.dark body:has(#email):has(#password) div.bg-muted:has(> img[src$="/favicon"]),
+body.dark:has(#email):has(#password) div.bg-muted:has(> img[src$="/favicon"]) {
+    background: linear-gradient(135deg, #111827, #164E63) !important;
+}

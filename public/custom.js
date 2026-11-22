@@ -97,8 +97,75 @@ function createSidebar() {
     setSidebarOpen(true);
 }
 
-if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", createSidebar);
-} else {
+/* ========================================
+   SIDEBAR - LOGIN / LOGOUT VISIBILITY
+   ======================================== */
+
+function syncSidebarVisibility() {
+    const path = window.location.pathname.replace(/\/+$/, "") || "/";
+    const isLoginPage = path === "/login";
+
+    if (isLoginPage) {
+        document.getElementById("custom-sidebar")?.remove();
+        document.getElementById("open-sidebar")?.remove();
+        document.body.classList.remove("custom-sidebar-open");
+        return;
+    }
+
     createSidebar();
 }
+
+function initializeSidebar() {
+    syncSidebarVisibility();
+
+    // Detect navigation without a full page reload
+    const observer = new MutationObserver(() => {
+        syncSidebarVisibility();
+    });
+
+    observer.observe(document.body, {
+        childList: true,
+        subtree: true
+    });
+
+    // Detect browser back / forward navigation
+    window.addEventListener("popstate", syncSidebarVisibility);
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initializeSidebar);
+} else {
+    initializeSidebar();
+}
+
+
+/* ========================================
+   LOGIN PAGE - RESPONSIVE LOGO POSITION
+   ======================================== */
+
+function positionLoginLogo() {
+    if (window.location.pathname !== "/login") return;
+
+    const form = document.querySelector('form:has(#email):has(#password)');
+    const logo = document.querySelector('img.logo');
+
+    if (!form || !logo) return;
+
+    const container = form.parentElement;
+
+    if (!container || container.contains(logo)) return;
+
+    logo.classList.add("login-logo");
+    container.insertBefore(logo, form);
+}
+
+const loginLogoObserver = new MutationObserver(() => {
+    positionLoginLogo();
+});
+
+loginLogoObserver.observe(document.body, {
+    childList: true,
+    subtree: true
+});
+
+positionLoginLogo();
