@@ -4,28 +4,39 @@
 #   1. Ανεβάζει τα 10 αιτήματα του trainer στο LangSmith ως dataset (μόνο την πρώτη φορά).
 #   2. Τρέχει τον βοηθό για κάθε αίτημα. Αν ρωτήσει κάτι, απαντά ΜΟΝΟ σε ό,τι ρώτησε.
 #      Σταματά στην έγκριση και ΔΕΝ εγκρίνει ποτέ, άρα δεν γράφεται κανένα ticket.
-#   3. Βαθμολογεί την πρόταση με 4 evaluators και βγάζει πίνακα στο LangSmith.
+#   3. Βαθμολογεί την πρόταση με 7 evaluators και βγάζει πίνακα στο LangSmith.
 #
 # Χρειάζεται:  docker compose up -d   (Neo4j και Postgres με τις πολιτικές)
+#              και ΑΔΕΙΟ πίνακα tickets (το script ελέγχει και σταματά αν δεν είναι).
 # Εκτέλεση (από τον φάκελο HelpDesk-Lite):
 #     uv run --system-certs python evals/evaluate.py
+# Κάθε αίτημα τρέχει 3 φορές (το μοντέλο δεν απαντά πάντα ίδια).
+# Για γρήγορη δοκιμή με 1 επανάληψη (PowerShell):
+#     $env:EVAL_REPETITIONS = "1"; uv run --system-certs python evals/evaluate.py
 #
 # Αποτέλεσμα: LangSmith -> Datasets & Experiments -> "helpdesk-lite-eval"
 
 import json
+import os
+import sys
 from uuid import uuid4
 
+import psycopg
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 from langsmith import Client
 
 from helpdesk_lite.graph.builder import build_graph
+from helpdesk_lite.tickets import _dsn
 
 # Διαβάζει το .env (κλειδιά Azure, LangSmith, βάσεις).
 load_dotenv()
 
 DATASET_NAME = "helpdesk-lite-eval"
+
+# Πόσες φορές τρέχει κάθε αίτημα. 3 = βλέπουμε αν η απάντηση είναι σταθερή.
+REPETITIONS = int(os.getenv("EVAL_REPETITIONS", "3"))
 
 # Τα στοιχεία του "χρήστη" κάθε αιτήματος, για όταν ο βοηθός ρωτήσει.
 # Πηγή: starter-data/evaluation/eval_requests.csv (στήλες employee, application, symptom)
@@ -79,10 +90,37 @@ EXPECTED_QUESTIONS = {
 }
 
 
+# Τι ΠΡΕΠΕΙ (και τι ΔΕΝ πρέπει) να λέει το ΚΕΙΜΕΝΟ της απάντησης στα αιτήματα A.
+# Πηγή: οι σημειώσεις του trainer στο starter-data/evaluation/eval_requests.csv.
+#   EV03: "Must cite v2.0 (24 h, 14 chars), not the outdated v1.0 (72 h)."
+#   EV09: "Team T09 is missing ... should say the team is unknown."
+ANSWER_FACTS = {
+    "EV03": {"must": ["14", "24"], "must_not": ["72"]},
+    "EV09": {"must": ["unknown"], "must_not": []},
+}
+
+
 def answer_question(request_id: str, missing: list[str]) -> str:
     """Φτιάχνει την απάντηση του χρήστη μόνο για τα στοιχεία που ρώτησε ο βοηθός."""
     facts = dict(USER_FACTS[request_id], device="work laptop")
     return " ".join(SENTENCES[name].format(facts[name]) for name in missing)
+
+
+# ============================================================================
+# 0. Έλεγχος: ο πίνακας tickets πρέπει να είναι άδειος
+# ============================================================================
+
+def check_tickets_empty():
+    """Σταματά αν υπάρχουν tickets: ένα παλιό ανοιχτό ticket αλλάζει τη διαδρομή
+    του βοηθού (π.χ. "already_open" αντί για έγκριση), οπότε δύο runs δεν θα
+    ήταν συγκρίσιμα."""
+    with psycopg.connect(_dsn()) as conn:
+        count = conn.execute("SELECT count(*) FROM tickets").fetchone()[0]
+    if count:
+        sys.exit(
+            f"Ο πίνακας tickets έχει {count} γραμμές. Άδειασέ τον πριν το evaluation:\n"
+            '  docker compose exec postgres psql -U helpdesk -d helpdesk -c "TRUNCATE tickets RESTART IDENTITY;"'
+        )
 
 
 # ============================================================================
@@ -151,12 +189,17 @@ def run_helpdesk(inputs: dict) -> dict:
     # Οι πολιτικές που ανέφερε, στη μορφή του trainer: "POL-002 v2.0".
     policies = [f"{c['doc_id']} v{c['version']}" for c in proposal.get("citations", [])]
 
+    # Το κείμενο της απάντησης: το τελευταίο μήνυμα του βοηθού (για την A είναι η απάντηση).
+    messages = graph.get_state(config).values.get("messages", [])
+    answer_text = next((str(m.content) for m in reversed(messages) if m.type == "ai"), "")
+
     return {
         "action": proposal.get("action"),
         "outage": proposal.get("linked_outage_id"),
         "policies": policies,
         "asked_clarification": asked_clarification,
         "asked_for": asked_for,
+        "answer": answer_text,
     }
 
 
@@ -203,9 +246,34 @@ def cited_policies(outputs: dict, reference_outputs: dict) -> float:
     return found / len(expected)
 
 
+def extra_policies(outputs: dict, reference_outputs: dict) -> dict:
+    # ΠΛΗΡΟΦΟΡΙΑΚΟ, όχι σωστό/λάθος: πόσες πολιτικές ανέφερε που ΔΕΝ είναι στη λίστα
+    # του trainer (π.χ. POL-017 στο EV07). Όσο μικρότερο, τόσο καλύτερα.
+    # Το cited_policies δεν τις βλέπει: μετρά μόνο αν βρέθηκαν οι σωστές.
+    # Συγκρίνουμε μόνο τον κωδικό (POL-017), όχι την έκδοση.
+    expected_ids = {policy.split(" ")[0] for policy in reference_outputs["expected_policies"]}
+    extra = [cited for cited in outputs["policies"] if cited.split(" ")[0] not in expected_ids]
+    return {"key": "extra_policies", "score": len(extra), "comment": ", ".join(extra) or "none"}
+
+
+def answer_facts(inputs: dict, outputs: dict) -> dict:
+    # Το ΚΕΙΜΕΝΟ της απάντησης λέει τα σωστά στοιχεία; (μόνο όπου έχουμε ANSWER_FACTS)
+    # Στα υπόλοιπα αιτήματα δεν βαθμολογεί (score κενό), για να μη "φουσκώνει" ο μέσος όρος.
+    facts = ANSWER_FACTS.get(inputs["id"])
+    if not facts:
+        return {"key": "answer_facts", "score": None, "comment": "not checked for this request"}
+    text = outputs["answer"].lower()
+    missing = [word for word in facts["must"] if word.lower() not in text]
+    wrong = [word for word in facts["must_not"] if word.lower() in text]
+    comment = f"missing: {missing or 'none'}; must not say: {wrong or 'none'}"
+    return {"key": "answer_facts", "score": not missing and not wrong, "comment": comment}
+
+
 # ============================================================================
 # 4. Εκτέλεση
 # ============================================================================
+
+check_tickets_empty()
 
 client = Client()
 upload_dataset(client)
@@ -213,8 +281,10 @@ upload_dataset(client)
 client.evaluate(
     run_helpdesk,
     data=DATASET_NAME,
-    evaluators=[correct_action, correct_outage, asked_when_needed, asked_right_things, cited_policies],
+    evaluators=[correct_action, correct_outage, asked_when_needed, asked_right_things,
+                cited_policies, extra_policies, answer_facts],
     experiment_prefix="helpdesk-eval",
+    num_repetitions=REPETITIONS,
     max_concurrency=1,  # ένα αίτημα τη φορά, για να διαβάζονται εύκολα τα traces
 )
 
