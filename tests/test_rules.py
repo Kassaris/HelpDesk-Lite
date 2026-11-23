@@ -32,6 +32,31 @@ def test_complete_request_has_nothing_missing():
     assert missing_fields(fields) == []
 
 
+def test_howto_question_needs_nothing():
+    # EV03: ερώτηση πολιτικής -> καμία ερώτηση στον χρήστη, ούτε για εφαρμογή.
+    # (Χάθηκε μία φορά σε merge και το EV03 έγινε E. Αυτό το test το προστατεύει.)
+    assert missing_fields({"request_type": "how_to"}) == []
+
+
+def test_security_report_asks_only_for_employee():
+    # EV06/EV10: ασφάλεια -> ρωτάμε ΜΟΝΟ ποιος είναι, όχι εφαρμογή ή σύμπτωμα.
+    assert missing_fields({"symptom": "lost work laptop", "issue_category": "security"}) == ["employee"]
+
+
+def test_security_report_with_name_asks_nothing():
+    # Αν το μήνυμα λέει ήδη το όνομα, δεν ρωτάμε τίποτα: πάει κατευθείαν σε μηχανικό.
+    fields = {"employee": "Lena Fotiou", "issue_category": "security"}
+
+    assert missing_fields(fields) == []
+
+
+def test_placeholder_words_count_as_missing():
+    # Το μοντέλο μπορεί να γράψει "none" ή "unknown" αντί για κενό: μετράει ως κενό.
+    fields = {"employee": "unknown", "application": "None", "symptom": "cannot print"}
+
+    assert missing_fields(fields) == ["employee", "application"]
+
+
 # ============================================================================
 # 2. Επιλογή ενέργειας: ένα τεστ για κάθε κανόνα του choose_action
 #    choose_action(πεδία, υπάλληλος, υπηρεσίες, πεδία_που_λείπουν)
