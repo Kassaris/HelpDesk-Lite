@@ -1,39 +1,31 @@
 from typing import Optional 
 
-# --- which facts we must know before we can act (brief step 02) ---------------
-
+# which facts we must know before we can act
 # Every real problem needs to know who, what and how it fails.
 ESSENTIAL_FIELDS_BASE = ["employee", "application", "symptom"]
+
+# A how-to question touches nobody's account or device, so it needs even less.
+ESSENTIAL_FIELDS_HOWTO = ["application", "symptom"]
 
 # Only connectivity problems (VPN, network) depend on WHICH device and office the user
 # is at. Asking for them anywhere else just annoys the user.
 ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA = ["device", "office"]
 
-# Words a model may write when it really means "no value". They must count as EMPTY.
-EMPTY_WORDS = {"", "none", "n/a", "na", "unknown", "null", "not stated", "not specified"}
-
-
-def _is_empty(value) -> bool:
-    """True for None, blank strings and placeholder words such as "none" or "unknown"."""
-    return (value or "").strip().lower() in EMPTY_WORDS
-
-
 def missing_fields(fields: dict) -> list[str]:
     """Return the names of essential facts that are still empty."""
-
-    # These two never need more facts:
-    #  - a how-to / policy question: the question itself is enough;
-    #  - a security report: it goes straight to an engineer, so waiting for details
-    #    (e.g. which application) would only delay it.
-    if fields.get("request_type") == "how_to" or fields.get("issue_category") == "security":
-        return []
-
-    required = ESSENTIAL_FIELDS_BASE
-    if fields.get("issue_category") == "connectivity":
+    # Pick the list of required facts that fits this kind of request.
+    if fields.get("request_type") == "how_to":
+        required = ESSENTIAL_FIELDS_HOWTO
+    elif fields.get("issue_category") == "connectivity":
+        # VPN / network problems: the device and office decide what is wrong.
         required = ESSENTIAL_FIELDS_BASE + ESSENTIAL_FIELDS_CONNECTIVITY_EXTRA
+    else:
+        required = ESSENTIAL_FIELDS_BASE
 
-    return [name for name in required if _is_empty(fields.get(name))]
-# --- which actions are allowed to run on their own ----------------------------
+    # A field is "missing" when it is None or empty/blank.
+    return [name for name in required if not (fields.get(name) or "").strip()]
+
+#which actions are allowed to run on their own 
 
 # The five actions are: A answer, B link outage, C reset, D ticket, E escalate.
 # B, C, D and E all change something (a ticket row, an account, an escalation),
@@ -102,7 +94,7 @@ def choose_action(
     # cannot safely reset an account we cannot identify, so an engineer verifies.
     # `not employee` catches None (not found); `not employee.get("team")` catches
     # a record that exists but has no team.
-        #the user NAMED an employee we cannot find, or who has no team -> escalate (E).
+    #the user NAMED an employee we cannot find, or who has no team -> escalate (E).
     # If no name was given at all (the evaluation messages never say who is asking) we
     # cannot judge, so this rule does not apply and the other rules decide.
     named = fields.get("employee")
