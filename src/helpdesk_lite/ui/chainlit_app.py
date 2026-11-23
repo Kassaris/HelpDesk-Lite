@@ -9,7 +9,7 @@ import logging
 #from uuid import uuid4
 
 import chainlit as cl
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
 from langgraph.types import Command
 
 from helpdesk_lite.auth.users import authenticate
@@ -78,10 +78,47 @@ def _describe(proposal: dict) -> str:
     return "\n".join(lines)
 
 
+# Only these nodes write the answer the user reads. Other nodes also call the LLM
+# (extract, triage), but that output is internal and must not appear on screen.
+STREAM_NODES = {"respond_answer", "answer_followup"}
+
+
+async def _run(graph, graph_input, config):
+    """Like graph.ainvoke, but shows the answer's words on screen as the LLM writes them.
+
+    Returns (result, streamed):
+      * result   - the same dict ainvoke returns (final state, plus "__interrupt__" when paused)
+      * streamed - the Chainlit message that received the words, or None if nothing was streamed
+    """
+    streamed = None
+    result = {}
+    async for mode, data in graph.astream(
+        graph_input, config, stream_mode=["messages", "updates", "values"]
+    ):
+        if mode == "messages":
+            chunk, metadata = data
+            # AIMessageChunk = a piece of text coming from the LLM right now.
+            # (Complete AIMessages written by nodes also pass here; they are shown at the end.)
+            if (
+                isinstance(chunk, AIMessageChunk)
+                and metadata.get("langgraph_node") in STREAM_NODES
+                and isinstance(chunk.content, str)
+                and chunk.content
+            ):
+                if streamed is None:
+                    streamed = cl.Message(content="")
+                await streamed.stream_token(chunk.content)
+        elif mode == "values":
+            result = dict(data)  # the latest full state
+        elif mode == "updates" and "__interrupt__" in data:
+            result["__interrupt__"] = data["__interrupt__"]  # the graph paused
+    return result, streamed
+
+
 async def _drive(graph_input, config):
     """Run the graph, then handle every pause until it finishes or needs the user to type."""
     graph = await get_graph()
-    result = await graph.ainvoke(graph_input, config)
+    result, streamed = await _run(graph, graph_input, config)
 
     # While the graph is paused, "__interrupt__" is present in the result.
     while "__interrupt__" in result:
@@ -105,10 +142,18 @@ async def _drive(graph_input, config):
             ).send()
             # Only an explicit click on Approve counts. No click = rejected (safe default).
             decision = "approved" if choice and choice.get("name") == "approve" else "rejected"
-            result = await graph.ainvoke(Command(resume=decision), config)
+            result, streamed = await _run(graph, Command(resume=decision), config)
 
     # No more pauses: the last message is the assistant's final reply.
-    await cl.Message(content=str(result["messages"][-1].content)).send()
+    final = str(result["messages"][-1].content)
+    if streamed:
+        # The words are already on screen. Replace them with the final text, because
+        # respond_answer adds the "Sources:" line after the LLM has finished.
+        streamed.content = final
+        await streamed.send()
+    else:
+        # Fixed replies (ticket created, rejected, ...) do not come from the LLM: show at once.
+        await cl.Message(content=final).send()
 
 
 @cl.on_message
