@@ -317,7 +317,6 @@ def already_open(state: HelpdeskState) -> dict:
     )
     return {"result": existing, "messages": [AIMessage(content=message)]}
 
-
 def reject(state: HelpdeskState) -> dict:
     """A rejected action must never execute: just confirm that nothing was done."""
 
@@ -489,14 +488,3 @@ def route_after_followup(state: HelpdeskState) -> str:
     last = state["messages"][-1]
     # tool_calls is a (possibly empty) list on the model's reply; non-empty = "call a tool".
     return "followup_tools" if getattr(last, "tool_calls", None) else END
-
-
-# def chatbot(state: HelpdeskState):
-#     """Pass the conversation to the LLM and return its reply."""
-#     load_dotenv()
-
-#     llm = init_chat_model("azure_openai:gpt-4.1-mini")
-
-#     response = llm.invoke(state["messages"])
-
-#     return {"messages": [response]}
