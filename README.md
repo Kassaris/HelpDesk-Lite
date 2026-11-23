@@ -248,4 +248,4 @@ The `-v` removes the stored volumes, including every ticket and saved conversati
 
 ## Team and contributing
 
-Each person owns one part of the stack: Platform, Interface, Workflow, Knowledge and Quality. Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first pull request.
+Each person owns one part of the stack: Platform, Interface, Workflow, Knowledge and Quality. Read [CONTRIBUTING.md](CONTRIBUTING.md).
