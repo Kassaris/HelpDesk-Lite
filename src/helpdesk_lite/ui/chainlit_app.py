@@ -8,23 +8,31 @@ Two kinds of pause can come back from the graph:
 import logging
 #from uuid import uuid4
 
-import os
 import chainlit as cl
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
-from helpdesk_lite.graph.runtime import get_graph, pending_interrupt   
+from helpdesk_lite.auth.users import authenticate
+from helpdesk_lite.graph.runtime import get_graph, pending_interrupt
 logger = logging.getLogger(__name__)
 
 
 @cl.password_auth_callback
-def auth(username: str, password: str):
-    """Login: any username, one shared password from .env. Returns None to reject."""
-    expected = os.getenv("APP_PASSWORD")
-    # An unset password must never let everyone in.
-    if expected and password == expected:
-        return cl.User(identifier=username)
-    return None
+async def auth(username: str, password: str):
+    """Login: username + personal password, checked against the `users` table. None = rejected."""
+    try:
+        account = await authenticate(username, password)
+    except Exception:
+        # A database problem must never let anyone in.
+        logger.exception("Login check failed")
+        return None
+    if account is None:
+        return None
+    # identifier is the normalized username, so the graph thread_id stays the same on every login.
+    return cl.User(
+        identifier=account["username"],
+        metadata={"employee_id": account["employee_id"]},
+    )
 
 
 def _config() -> dict:

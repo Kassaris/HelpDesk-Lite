@@ -57,6 +57,28 @@ SENTENCES = {
 }
 
 
+# Τι ΠΡΕΠΕΙ να ρωτήσει ο βοηθός σε κάθε αίτημα, με τον κανόνα της ομάδας (rules.py):
+#   - ερώτηση "πώς γίνεται" (A): τίποτα, δεν αγγίζει κανέναν λογαριασμό
+#   - πρόβλημα: employee, application, symptom, όσα ΔΕΝ λέει το μήνυμα
+#   - πρόβλημα σύνδεσης (VPN, Wi-Fi): επιπλέον device και office
+# Το όνομα το θεωρούμε απαραίτητο (όπως λέει ο trainer στο EV08), άρα όταν
+# το μήνυμα δεν το λέει, ο βοηθός ΠΡΕΠΕΙ να το ρωτήσει.
+# Διαφέρει από το needs_clarification του trainer, που δεν μετρά το όνομα
+# στα EV02-EV07 και EV10. Γι' αυτό κρατάμε ΚΑΙ τους δύο evaluators.
+EXPECTED_QUESTIONS = {
+    "EV01": ["employee", "device", "office"],  # VPN: σύνδεση, δεν λέει όνομα/συσκευή/γραφείο
+    "EV02": ["employee"],
+    "EV03": [],                                # ερώτηση πολιτικής
+    "EV04": ["employee"],                      # λέει γραφείο και laptop, όχι όνομα
+    "EV05": ["employee"],
+    "EV06": ["employee"],
+    "EV07": ["employee"],
+    "EV08": ["employee", "application", "symptom"],  # "κάτι χάλασε": λείπουν όλα
+    "EV09": [],                                # ερώτηση "πώς γίνεται"
+    "EV10": ["employee"],
+}
+
+
 def answer_question(request_id: str, missing: list[str]) -> str:
     """Φτιάχνει την απάντηση του χρήστη μόνο για τα στοιχεία που ρώτησε ο βοηθός."""
     facts = dict(USER_FACTS[request_id], device="work laptop")
@@ -101,6 +123,7 @@ def run_helpdesk(inputs: dict) -> dict:
     result = graph.invoke({"messages": [HumanMessage(content=inputs["message"])]}, config)
 
     asked_clarification = False
+    asked_for = []  # τι ζήτησε ο βοηθός στην ΠΡΩΤΗ ερώτηση, π.χ. ["employee"]
 
     # Όσο ο γράφος είναι σε παύση ("__interrupt__"), δες τι περιμένει.
     while "__interrupt__" in result:
@@ -111,6 +134,9 @@ def run_helpdesk(inputs: dict) -> dict:
             # π.χ. ["employee", "device", "office"]. Απαντάμε μόνο σε αυτά.
             asked_clarification = True
             missing = graph.get_state(config).values["missing"]
+            # Κρατάμε μόνο την πρώτη ερώτηση: δείχνει τι έλειπε από το ΑΡΧΙΚΟ μήνυμα.
+            if not asked_for:
+                asked_for = list(missing)
             answer = answer_question(inputs["id"], missing)
             result = graph.invoke(Command(resume=answer), config)
 
@@ -130,6 +156,7 @@ def run_helpdesk(inputs: dict) -> dict:
         "outage": proposal.get("linked_outage_id"),
         "policies": policies,
         "asked_clarification": asked_clarification,
+        "asked_for": asked_for,
     }
 
 
@@ -151,6 +178,14 @@ def correct_outage(outputs: dict, reference_outputs: dict) -> bool:
 def asked_when_needed(outputs: dict, reference_outputs: dict) -> bool:
     # Ρώτησε ΜΟΝΟ όταν έπρεπε; (needs_clarification του trainer)
     return outputs["asked_clarification"] == reference_outputs["needs_clarification"]
+
+
+def asked_right_things(inputs: dict, outputs: dict) -> bool:
+    # Ρώτησε ΑΚΡΙΒΩΣ ό,τι έλειπε, με τον κανόνα της ομάδας (EXPECTED_QUESTIONS);
+    # Ούτε λιγότερα (π.χ. να μη ρωτήσει όνομα στο EV05) ούτε περισσότερα
+    # (π.χ. να ρωτήσει συσκευή στο EV04, ενώ το μήνυμα λέει "work laptop").
+    # set(): η σειρά δεν μετράει, ["office", "device"] == ["device", "office"].
+    return set(outputs["asked_for"]) == set(EXPECTED_QUESTIONS[inputs["id"]])
 
 
 def cited_policies(outputs: dict, reference_outputs: dict) -> float:
@@ -178,7 +213,7 @@ upload_dataset(client)
 client.evaluate(
     run_helpdesk,
     data=DATASET_NAME,
-    evaluators=[correct_action, correct_outage, asked_when_needed, cited_policies],
+    evaluators=[correct_action, correct_outage, asked_when_needed, asked_right_things, cited_policies],
     experiment_prefix="helpdesk-eval",
     max_concurrency=1,  # ένα αίτημα τη φορά, για να διαβάζονται εύκολα τα traces
 )

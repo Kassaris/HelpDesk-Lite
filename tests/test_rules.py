@@ -18,7 +18,9 @@ MARIA = {"name": "Maria Papadaki", "team": "Finance"}
 
 def test_demo_message_is_missing_device_and_office():
     # EV01: το μήνυμα του demo δεν λέει συσκευή ούτε γραφείο.
-    fields = {"employee": "Maria Papadaki", "application": "Corporate VPN", "symptom": "cannot connect"}
+    # Συσκευή και γραφείο ζητούνται μόνο σε πρόβλημα σύνδεσης (issue_category = connectivity).
+    fields = {"employee": "Maria Papadaki", "application": "Corporate VPN", "symptom": "cannot connect",
+              "issue_category": "connectivity"}
 
     assert missing_fields(fields) == ["device", "office"]
 
@@ -78,7 +80,8 @@ def test_rule3_security_incident_gives_E():
 def test_rule4_employee_without_team_gives_E():
     # Η Nefeli Andreou (E040) έχει ομάδα που δεν υπάρχει στα δεδομένα.
     # Δεν κάνουμε reset σε κάποιον που δεν μπορούμε να επιβεβαιώσουμε -> E.
-    fields = {"symptom": "forgot my password", "issue_category": "credentials"}
+    # Ο κανόνας 4 ισχύει μόνο όταν ο χρήστης είπε όνομα (fields["employee"]).
+    fields = {"employee": "Nefeli Andreou", "symptom": "forgot my password", "issue_category": "credentials"}
     nefeli = {"name": "Nefeli Andreou", "team": None}
 
     action, reason = choose_action(fields, nefeli, {}, [])
